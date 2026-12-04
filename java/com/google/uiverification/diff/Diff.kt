@@ -1,0 +1,1085 @@
+/*
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.uiverification.diff
+
+import com.google.uiverification.aspect.AffordanceAspect
+import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.CaptureNode
+import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.CaptureWindow
+import com.google.uiverification.aspect.ContentDescriptionAspect
+import com.google.uiverification.aspect.DrawableAspect
+import com.google.uiverification.aspect.ExcludedRegionAspect
+import com.google.uiverification.aspect.ImageAspect
+import com.google.uiverification.aspect.InkAspect
+import com.google.uiverification.aspect.NodeId
+import com.google.uiverification.aspect.ProbedState
+import com.google.uiverification.aspect.PxRect
+import com.google.uiverification.aspect.ScreenState
+import com.google.uiverification.aspect.UnverifiedAspect
+import java.util.Collections
+import java.util.IdentityHashMap
+
+/**
+ * Compares the capture of a legacy screen with the capture of its migrated version.
+ *
+ * Aspects that show text, of any kind, are paired by [AspectMatcher] on their characters and
+ * compared by [TextDiff]. Texts and images that repeat are paired within the rows they belong to
+ * first ([AnchorScope], docs/diff.md, "Repeated content"), and a paired text or image that one
+ * screen draws in a list and the other outside that list's partner is [Verdict.UNMATCHED] on
+ * `list`, when every list that holds either has a partner, lists being paired by the texts and
+ * images paired before ([CollectionPairing]); one that crosses a list entry is reported only, on
+ * `list entry` ([DiffReport.entryCrossings], [CollectionCheck], docs/diff.md, "Lists and their
+ * entries"). Two uniquely paired texts of two entries of a list, on either screen, that the screens
+ * draw in the opposite order are [Verdict.UNMATCHED] on `list order` ([CollectionCheck.order],
+ * docs/diff.md, "The order of list entries"). An aspect left unpaired is missing (legacy only) or
+ * unexpected (migrated only), both [Verdict.UNMATCHED]. [ImageAspect]s are paired by fingerprint
+ * and position ([AspectMatcher.matchSimilar]) and compared by [ImageDiff], by the same rules. An
+ * image left unpaired is then paired with a [DrawableAspect] of the other screen, since a screen
+ * may draw an image as something else, such as a background; a drawable makes no finding of its
+ * own, and one left over is only listed ([DiffReport.unpairedDrawables], docs/diff.md,
+ * "Drawables").
+ *
+ * [AffordanceAspect]s are paired on their actions and compared by [AffordanceDiff], by the same
+ * rules, but their findings are report-only ([DiffReport.affordances]): they never decide the
+ * verdict, because equivalent View and Compose screens report different affordances for the same
+ * behavior (docs/limitation.md, "Affordances do not decide the verdict"). One affordance check
+ * decides: the affordances that can be checked are paired again by their position alone and their
+ * toggle states compared by [ToggleDiff], as findings of the screen; a legacy checkable left
+ * without a partner is missing, or unverified where the migrated screen draws and takes a click
+ * (docs/diff.md, "Toggle state").
+ *
+ * [ContentDescriptionAspect]s are paired by their characters and then by the overlap of their
+ * nodes, never with drawn text, and compared by [ContentDescriptionDiff]. Their findings are
+ * report-only ([DiffReport.descriptions]), as affordances are: the wording of a description is free
+ * per implementation, and a description dropped on one screen would pass anyway (docs/diff.md,
+ * "Content descriptions").
+ *
+ * **Accessibility.** Focus stops built from accessibility snapshots are compared by
+ * [AccessibilityDiff], when enabled ([DiffConfig.accessibility]). In strict mode they decide the
+ * developer verdict ([Category.ACCESSIBILITY]); in report mode they are report-only.
+ *
+ * **Test selectors.** Test selectors are compared by [SelectorDiff], when enabled
+ * ([DiffConfig.testSelectors]). In strict mode they decide the developer verdict
+ * ([Category.TEST_SELECTOR]); in report mode they are report-only.
+ *
+ * An [UnverifiedAspect] marks a node that capture could not observe. It is reported as
+ * [Verdict.UNVERIFIED], and so is every text or image of the other screen left unpaired whose
+ * bounds overlap it: that node may be its counterpart (docs/diff.md, "Unobserved nodes"). An
+ * [UnverifiedAspect.unobservable] one, an image whose pixels capture could not separate, is paired
+ * instead with the image of the other screen that overlaps it most, or else with the drawable that
+ * overlaps it most among those drawn by a node with no other node over the image (not a window's
+ * root or a background behind other content): the finding checks that an image is drawn there
+ * ([IMAGE_DRAWN]) and lists the pixels as [Verdict.UNOBSERVABLE]; without such a pair it is missing
+ * or unexpected. Affordances come from the accessibility node, which is observed whatever happens
+ * to the text, so an unobserved text does not make them unverified.
+ *
+ * A capture with an aspect kind that the diff cannot compare is rejected rather than ignored, since
+ * ignoring it would report the screens as matched without checking it (overview.md P5).
+ *
+ * **Capture conditions.** Positions and font sizes are in pixels, which are comparable only between
+ * captures taken at the same display density, and the same code draws another screen under another
+ * screen size, font scale, layout direction, or night mode, and places a dialog elsewhere when
+ * windows are not placed as on a device. The conditions are compared first, as the screen checks
+ * [CONDITIONS] ([DENSITY] and the others). When any differs, nothing else is compared: the
+ * differing checks are [Verdict.UNVERIFIED], the others matched, and the report has no findings, so
+ * the screens can neither match nor differ (overview.md R2): the captures were not taken under the
+ * same conditions, which is an error of the harness, not a verdict about the migration. Pairing
+ * aspects, finding the aspects next to an unobserved node, and every position check all read
+ * pixels, and converting them to dp would round them differently on each side; the screens must be
+ * captured again under the same conditions (docs/diff.md, "Capture conditions").
+ *
+ * **Probed state.** Each capture should hold the screen with the emptiness of its text fields
+ * flipped ([CaptureResult.probed], state B), because one state cannot show that a hint or a
+ * placeholder disappears when its field gets text. State A is compared with state A, and state B
+ * with state B, by the same rules (except that [SelectorDiff] and the report-only [WINDOWS] check
+ * run on state A only); the screens are never touched. State B is compared only when it can be
+ * trusted, and otherwise reported as one [Verdict.UNVERIFIED] screen check, so the screens cannot
+ * match (docs/diff.md, "Probed state"):
+ * - A capture without a probed state may have fields whose behavior was not observed.
+ * - A probed state with [ProbedState.unverified] set did not settle or had a field reject its
+ *   probe.
+ *
+ * The numbers of probed fields are compared as a screen check: a field that one screen probes and
+ * the other does not is a field the user can type into on one screen only, and is
+ * [Verdict.UNMATCHED]. When neither screen has a field, the probe changes nothing, and state B is
+ * not compared again. Whether each screen was set back to state A after its probe is a third screen
+ * check ([PROBE_RESTORED]), [Verdict.UNVERIFIED] when either was not.
+ *
+ * **Windows.** A capture holds every window of its screen in screen pixels, and the aspects of the
+ * two screens are compared as the union of their windows: nothing pairs by window, since the same
+ * content is a window on one toolkit and inline on the other (docs/diff.md, "Windows"). The numbers
+ * of windows, with their types and dim amounts, are compared as the report-only check [WINDOWS]
+ * ([DiffReport.reportOnlyChecks]), which never decides.
+ *
+ * **Declared exclusions.** The [ExcludedRegionAspect]s of the two screens are paired by overlap,
+ * and a pair leaves out of the findings inside it the checks of the categories both regions skip
+ * ([ExclusionDiff]); a region without a partner is not honored and is compared as usual. The
+ * rectangles of two paired regions are compared too, unless both skip `Skip.FRAME`. Every region is
+ * listed ([DiffReport.exclusions]) and none decides by itself (docs/diff.md, "Declared
+ * exclusions"). In strict mode ([diff], [STRICT_MODE]) no region is honored: each is listed as
+ * ignored (docs/diff.md, "Strict mode").
+ *
+ * **Configuration.** Tolerances come from the [DiffConfig] passed to [diff], by default the
+ * measured defaults, resolved once for the captures' density ([DiffConfig.at]), and the report
+ * records the configuration ([DiffReport.config], docs/config.md).
+ */
+object Diff {
+
+  /** The screen check of whether state B could be compared. */
+  const val PROBED_STATE = "probed state"
+
+  /** The screen check of the number of probed text fields. */
+  const val PROBED_FIELDS = "probed fields"
+
+  /**
+   * The screen check of whether each screen was set back to state A after its probe. It is
+   * [Verdict.UNVERIFIED] when either was not: that screen was left changed, and whatever is done
+   * with it next, such as an interaction trace, starts from a state nobody captured.
+   */
+  const val PROBE_RESTORED = "probe restored"
+
+  /**
+   * The check of a finding that pairs an image whose pixels are unobservable
+   * ([UnverifiedAspect.unobservable]) with an image or drawable of the other screen: an image is
+   * drawn there on both screens.
+   */
+  const val IMAGE_DRAWN = "image drawn"
+
+  /** The screen check of whether both screens were captured at the same display density. */
+  const val DENSITY = "display density"
+
+  /** The screen check of the screen width, in dp. */
+  const val SCREEN_WIDTH = "screen width"
+
+  /** The screen check of the screen height, in dp. */
+  const val SCREEN_HEIGHT = "screen height"
+
+  /** The screen check of the font scale. */
+  const val FONT_SCALE = "font scale"
+
+  /** The screen check of the layout direction. */
+  const val LAYOUT_DIRECTION = "layout direction"
+
+  /** The screen check of night mode. */
+  const val NIGHT_MODE = "night mode"
+
+  /** The screen check of whether windows were placed as on a device. */
+  const val WINDOW_PLACEMENT = "window placement"
+
+  /**
+   * The screen check of strict mode: both captures were taken in strict mode or neither was, and
+   * both were when the diff runs in strict mode.
+   */
+  const val STRICT_MODE = "strict mode"
+
+  /** The screen check of the time zone ([CaptureConditions.timeZone]). */
+  const val TIME_ZONE = "time zone"
+
+  /** The screen check of the locales ([CaptureConditions.locales]). */
+  const val LOCALES = "locales"
+
+  /**
+   * The screen checks of the conditions both captures must share for anything to be compared, in
+   * report order. A report with one of them [Verdict.UNVERIFIED] has no findings.
+   */
+  val CONDITIONS: List<String> =
+    listOf(
+      DENSITY,
+      SCREEN_WIDTH,
+      SCREEN_HEIGHT,
+      FONT_SCALE,
+      LAYOUT_DIRECTION,
+      NIGHT_MODE,
+      WINDOW_PLACEMENT,
+      STRICT_MODE,
+      TIME_ZONE,
+      LOCALES,
+    )
+
+  /** The report-only check of the number of windows of each screen. */
+  const val WINDOWS = "windows"
+
+  /**
+   * Compares [legacy] with [migrated].
+   *
+   * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
+   *   must not count): no region is honored or has its frame compared, each is listed as ignored,
+   *   and both captures must have been taken in strict mode, or [STRICT_MODE] is
+   *   [Verdict.UNVERIFIED] and nothing is compared. Two strict captures are compared in strict mode
+   *   whatever this says.
+   * @param migrationLeft the screens show no migrated root, although the trace they belong to
+   *   opened on screens that did (a step that navigated away): nothing on them belongs to the
+   *   migration, and unverified findings are report-only ([MigrationScope]).
+   */
+  fun diff(
+    legacy: CaptureResult,
+    migrated: CaptureResult,
+    config: DiffConfig = DiffConfig(),
+    strict: Boolean = false,
+    migrationLeft: Boolean = false,
+  ): DiffReport {
+    val screenChecks = ArrayList(compareConditions(legacy, migrated, strict))
+    if (screenChecks.any { it.verdict != Verdict.MATCHED }) {
+      return DiffReport(emptyList(), emptyList(), screenChecks, config = config)
+    }
+    val ignore = legacy.conditions.strict
+    val tolerances = config.at(legacy.density)
+    val drawables = ArrayList<DrawableAspect>()
+    val entryCrossings = ArrayList<Finding>()
+    val outOfScope = ArrayList<Finding>()
+    val exclusions = ExclusionDiff.pair(legacy.state, migrated.state, ignore)
+    val findings =
+      compare(
+        legacy.state,
+        migrated.state,
+        tolerances,
+        drawables,
+        entryCrossings,
+        exclusions,
+        outOfScope,
+        migrationLeft,
+      )
+    val affordances = compareAffordances(legacy.state.aspects, migrated.state.aspects)
+    val states = compareStates(legacy.state, migrated.state, exclusions)
+    val descriptions = compareDescriptions(legacy.state.aspects, migrated.state.aspects)
+    val reportOnlyChecks =
+      mutableListOf(compareWindows(legacy.state.windows, migrated.state.windows))
+
+    val accessibility: List<Finding>
+    val accessibilityReportOnly: List<Finding>
+    // The test selector diff also reads the stops that the accessibility diff pairs by name, so
+    // the stops are compared when either check is on.
+    val a11y =
+      if (
+        config.accessibility != DiffConfig.Mode.OFF || config.testSelectors != DiffConfig.Mode.OFF
+      ) {
+        AccessibilityDiff.compare(
+          legacy.state,
+          migrated.state,
+          legacy.conditions.locales,
+          migrated.conditions.locales,
+          legacy.density,
+        )
+      } else {
+        null
+      }
+    val a11yPairs = a11y?.pairs.orEmpty()
+    if (a11y != null && config.accessibility != DiffConfig.Mode.OFF) {
+      val r = a11y
+      val f = ExclusionDiff.apply(legacy.state, migrated.state, exclusions, r.findings)
+      val n = ExclusionDiff.apply(legacy.state, migrated.state, exclusions, r.notes)
+      if (config.accessibility == DiffConfig.Mode.STRICT) {
+        accessibility = f
+        accessibilityReportOnly = n
+        screenChecks += r.screenChecks
+      } else {
+        accessibility = emptyList()
+        accessibilityReportOnly = f + n
+        reportOnlyChecks += r.screenChecks
+      }
+    } else {
+      accessibility = emptyList()
+      accessibilityReportOnly = emptyList()
+    }
+
+    val selectors: List<Finding>
+    val selectorsReportOnly: List<Finding>
+    if (config.testSelectors != DiffConfig.Mode.OFF) {
+      val selResult = SelectorDiff.compare(legacy.state, migrated.state, config, a11yPairs)
+      val selFindings =
+        ExclusionDiff.apply(legacy.state, migrated.state, exclusions, selResult.findings)
+      if (config.testSelectors == DiffConfig.Mode.STRICT) {
+        selectors = selFindings
+        selectorsReportOnly = emptyList()
+        screenChecks += selResult.screenChecks
+      } else {
+        selectors = emptyList()
+        selectorsReportOnly = selFindings
+        reportOnlyChecks += selResult.screenChecks
+      }
+    } else {
+      selectors = emptyList()
+      selectorsReportOnly = emptyList()
+    }
+
+    val l = legacy.probed
+    val m = migrated.probed
+    if (l == null || m == null || l.unverified != null || m.unverified != null) {
+      screenChecks += Check(PROBED_STATE, Verdict.UNVERIFIED, describe(l), describe(m))
+      if (l != null && m != null) screenChecks += restored(l, m)
+      return DiffReport(
+        findings,
+        emptyList(),
+        screenChecks,
+        affordances = affordances,
+        config = config,
+        unpairedDrawables = drawables,
+        reportOnlyChecks = reportOnlyChecks,
+        descriptions = descriptions,
+        entryCrossings = entryCrossings,
+        states = states,
+        exclusions = exclusions,
+        accessibility = accessibility,
+        accessibilityReportOnly = accessibilityReportOnly,
+        selectors = selectors,
+        selectorsReportOnly = selectorsReportOnly,
+        outOfScope = outOfScope,
+      )
+    }
+    val sameFields = l.fields.size == m.fields.size
+    screenChecks +=
+      Check(
+        PROBED_FIELDS,
+        if (sameFields) Verdict.MATCHED else Verdict.UNMATCHED,
+        l.fields.size.toString(),
+        m.fields.size.toString(),
+      )
+    screenChecks += restored(l, m)
+    val probedDrawables = ArrayList<DrawableAspect>()
+    val probedEntryCrossings = ArrayList<Finding>()
+    val probedOutOfScope = ArrayList<Finding>()
+    // State B has findings only when either screen has a field to probe.
+    val hasProbed = l.fields.isNotEmpty() || m.fields.isNotEmpty()
+    val probedExclusions =
+      if (hasProbed) ExclusionDiff.pair(l.state, m.state, ignore) else emptyList()
+    val probed =
+      if (hasProbed) {
+        compare(
+          l.state,
+          m.state,
+          tolerances,
+          probedDrawables,
+          probedEntryCrossings,
+          probedExclusions,
+          probedOutOfScope,
+          migrationLeft,
+        )
+      } else {
+        emptyList()
+      }
+    val probedDescriptions =
+      if (hasProbed) {
+        compareDescriptions(l.state.aspects, m.state.aspects)
+      } else {
+        emptyList()
+      }
+    val probedAffordances =
+      if (hasProbed) {
+        compareAffordances(l.state.aspects, m.state.aspects)
+      } else {
+        emptyList()
+      }
+    val probedStates =
+      if (hasProbed) {
+        compareStates(l.state, m.state, probedExclusions)
+      } else {
+        emptyList()
+      }
+    val probedAccessibility: List<Finding>
+    val probedAccessibilityReportOnly: List<Finding>
+    if (config.accessibility != DiffConfig.Mode.OFF && hasProbed) {
+      val rB =
+        AccessibilityDiff.compare(
+          l.state,
+          m.state,
+          legacy.conditions.locales,
+          migrated.conditions.locales,
+          legacy.density,
+        )
+      val fB = ExclusionDiff.apply(l.state, m.state, probedExclusions, rB.findings)
+      val nB = ExclusionDiff.apply(l.state, m.state, probedExclusions, rB.notes)
+      if (config.accessibility == DiffConfig.Mode.STRICT) {
+        probedAccessibility = fB
+        probedAccessibilityReportOnly = nB
+        screenChecks += rB.screenChecks
+      } else {
+        probedAccessibility = emptyList()
+        probedAccessibilityReportOnly = fB + nB
+        reportOnlyChecks += rB.screenChecks
+      }
+    } else {
+      probedAccessibility = emptyList()
+      probedAccessibilityReportOnly = emptyList()
+    }
+    return DiffReport(
+      findings,
+      probed,
+      screenChecks,
+      affordances,
+      probedAffordances,
+      config,
+      drawables,
+      probedDrawables,
+      reportOnlyChecks,
+      descriptions,
+      probedDescriptions,
+      entryCrossings,
+      probedEntryCrossings,
+      exclusions,
+      probedExclusions,
+      states,
+      probedStates,
+      accessibility = accessibility,
+      probedAccessibility = probedAccessibility,
+      accessibilityReportOnly = accessibilityReportOnly,
+      probedAccessibilityReportOnly = probedAccessibilityReportOnly,
+      selectors = selectors,
+      selectorsReportOnly = selectorsReportOnly,
+      outOfScope = outOfScope,
+      probedOutOfScope = probedOutOfScope,
+    )
+  }
+
+  /**
+   * Compares the conditions of the two captures, one check per condition ([CONDITIONS]); with
+   * [strict], [STRICT_MODE] also needs both captures strict.
+   */
+  private fun compareConditions(
+    legacy: CaptureResult,
+    migrated: CaptureResult,
+    strict: Boolean,
+  ): List<Check> {
+    val l = legacy.conditions
+    val m = migrated.conditions
+    val values =
+      listOf(
+        Triple(DENSITY, legacy.density, migrated.density),
+        Triple(SCREEN_WIDTH, l.screenWidthDp, m.screenWidthDp),
+        Triple(SCREEN_HEIGHT, l.screenHeightDp, m.screenHeightDp),
+        Triple(FONT_SCALE, l.fontScale, m.fontScale),
+        Triple(LAYOUT_DIRECTION, l.layoutDirection, m.layoutDirection),
+        Triple(NIGHT_MODE, l.night, m.night),
+        Triple(WINDOW_PLACEMENT, l.windowsAtRequestedSize, m.windowsAtRequestedSize),
+        Triple(STRICT_MODE, l.strict, m.strict),
+        Triple(TIME_ZONE, l.timeZone, m.timeZone),
+        Triple(LOCALES, l.locales, m.locales),
+      )
+    val checks = ArrayList<Check>()
+    for ((dimension, legacyValue, migratedValue) in values) {
+      val required = dimension != STRICT_MODE || !strict || l.strict
+      val same = legacyValue == migratedValue
+      val verdict = if (same && required) Verdict.MATCHED else Verdict.UNVERIFIED
+      checks.add(Check(dimension, verdict, legacyValue.toString(), migratedValue.toString()))
+    }
+    return checks
+  }
+
+  /**
+   * Compares the number of windows of the two screens, for the report only: a screen whose dialog
+   * is drawn inline has one window fewer than one whose dialog is a window, and both can be right.
+   * The values list each window's type and dim amount, so that a reader sees what differed.
+   */
+  private fun compareWindows(legacy: List<CaptureWindow>, migrated: List<CaptureWindow>): Check =
+    Check(
+      WINDOWS,
+      if (legacy.size == migrated.size) Verdict.MATCHED else Verdict.UNMATCHED,
+      describe(legacy),
+      describe(migrated),
+    )
+
+  private fun describe(windows: List<CaptureWindow>): String {
+    val parts = ArrayList<String>()
+    for (window in windows) {
+      val type = window.type?.let { "type $it" } ?: "no type"
+      parts.add(if (window.dimBehind == null) type else "$type, dim ${window.dimBehind}")
+    }
+    return "${windows.size} (${parts.joinToString("; ")})"
+  }
+
+  /** The [PROBE_RESTORED] check: matched only when both screens were set back to state A. */
+  private fun restored(legacy: ProbedState, migrated: ProbedState): Check =
+    Check(
+      PROBE_RESTORED,
+      if (legacy.restored && migrated.restored) Verdict.MATCHED else Verdict.UNVERIFIED,
+      describeRestored(legacy),
+      describeRestored(migrated),
+    )
+
+  private fun describeRestored(probed: ProbedState): String =
+    if (probed.restored) "restored" else "not restored: the screen was left changed after the probe"
+
+  private fun describe(probed: ProbedState?): String =
+    when {
+      probed == null -> "not probed"
+      probed.unverified != null -> "unverified: ${probed.unverified}"
+      else -> "probed"
+    }
+
+  /**
+   * Compares the aspects of one state of the two screens that decide the verdict, adds the
+   * drawables left without an image to pair with to [unpairedDrawables], and adds a report-only
+   * finding for each pair that crosses a list entry to [entryCrossings] ([CollectionCheck]), and
+   * leaves out what the honored [exclusions] skip ([ExclusionDiff.apply]), and moves the findings
+   * that are unverified only outside the migration to [outOfScope] ([MigrationScope]).
+   */
+  private fun compare(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
+    tolerances: Tolerances,
+    unpairedDrawables: MutableList<DrawableAspect>,
+    entryCrossings: MutableList<Finding>,
+    exclusions: List<ExclusionPair>,
+    outOfScope: MutableList<Finding>,
+    migrationLeft: Boolean = false,
+  ): List<Finding> {
+    val legacy = legacyState.aspects
+    val migrated = migratedState.aspects
+    val scope = AnchorScope.of(legacyState, migratedState)
+    val (legacyUnobservable, legacyUnverified) =
+      legacy.filterIsInstance<UnverifiedAspect>().partition { it.unobservable }
+    val (migratedUnobservable, migratedUnverified) =
+      migrated.filterIsInstance<UnverifiedAspect>().partition { it.unobservable }
+    val findings = ArrayList<Finding>()
+    findings +=
+      compareTexts(
+        legacy,
+        migrated,
+        legacyUnverified,
+        migratedUnverified,
+        tolerances,
+        scope,
+        AspectMatcher.Neighborhood.of(legacyState),
+      )
+    findings +=
+      compareImages(
+        legacyState,
+        migratedState,
+        legacyUnverified,
+        migratedUnverified,
+        legacyUnobservable,
+        migratedUnobservable,
+        tolerances,
+        unpairedDrawables,
+        scope,
+      )
+    // Lists are paired by the texts and images paired above, which never depend on lists.
+    val contentPairs = ArrayList<Pair<Aspect, Aspect>>()
+    val pairFindings = ArrayList<Int>()
+    for ((i, finding) in findings.withIndex()) {
+      val l = finding.legacy ?: continue
+      val m = finding.migrated ?: continue
+      contentPairs += l to m
+      pairFindings += i
+    }
+    val crossing = CollectionCheck.of(legacyState, migratedState, contentPairs)
+    // The order of list entries decides (docs/diff.md, "The order of list entries").
+    val orderChecks = crossing.order(contentPairs, legacy, migrated)
+    for ((pair, i) in pairFindings.withIndex()) {
+      val finding = findings[i]
+      val l = finding.legacy ?: continue
+      val m = finding.migrated ?: continue
+      val checks = crossing.checks(l, m)
+      val decidingChecks =
+        if (checks.any { it.dimension == CollectionCheck.ENTRY }) {
+          // Report-only: structural entries can split one entry into several (docs/diff.md).
+          entryCrossings += Finding(l, m, checks)
+          emptyList()
+        } else {
+          checks
+        }
+      val orderCheck = orderChecks[pair]
+      val extraChecks = if (orderCheck != null) decidingChecks + orderCheck else decidingChecks
+      if (extraChecks.isNotEmpty()) {
+        findings[i] = Finding(l, m, finding.checks + extraChecks)
+      }
+    }
+    for (aspect in legacyUnverified) findings += Finding.unverified(aspect, null, aspect.reason)
+    for (aspect in migratedUnverified) findings += Finding.unverified(null, aspect, aspect.reason)
+    findings += compareToggles(legacy, migrated, migratedUnverified)
+    findings += ExclusionDiff.frames(exclusions, tolerances)
+    val kept = ExclusionDiff.apply(legacyState, migratedState, exclusions, findings)
+    val unhonored = ExclusionDiff.unhonored(exclusions)
+    return MigrationScope.split(
+      legacyState,
+      migratedState,
+      kept + unhonored,
+      outOfScope,
+      migrationLeft,
+    )
+  }
+
+  /**
+   * Pairs the affordances that can be checked by their position ([ToggleDiff.CONTENT]) and compares
+   * their toggle states ([ToggleDiff]). A legacy toggle left without a partner is unverified where
+   * it overlaps a node the migrated screen could not observe, as a text or an image is, or where
+   * the migrated screen draws and takes a click ([ToggleDiff.unpaired]), and otherwise missing; a
+   * migrated one makes no finding, and the report-only affordance findings list it (docs/diff.md,
+   * "Toggle state").
+   */
+  private fun compareToggles(
+    legacy: List<Aspect>,
+    migrated: List<Aspect>,
+    migratedUnverified: List<UnverifiedAspect>,
+  ): List<Finding> {
+    val toggles =
+      AspectMatcher.match(ToggleDiff.toggles(legacy), ToggleDiff.toggles(migrated)) {
+        ToggleDiff.CONTENT
+      }
+    val findings = ArrayList<Finding>()
+    for (match in toggles.matches) {
+      findings += ToggleDiff.compare(match.legacy, match.migrated)
+    }
+    for (toggle in toggles.unmatchedLegacy) {
+      findings +=
+        if (overlapsAny(toggle.bounds, migratedUnverified)) {
+          Finding.unverified(toggle, null, "the migrated screen could not observe this area")
+        } else {
+          ToggleDiff.unpaired(toggle, migrated)
+        }
+    }
+    return findings
+  }
+
+  /**
+   * Pairs the actionable affordances and compares the enabled and focused states of each pair whose
+   * regions overlap ([AffordanceDiff.compareState]); an element without a partner makes no finding
+   * (docs/diff.md, "Enabled and focused state"). The elements that take text are paired with each
+   * other first, then the rest by their position alone ([AffordanceDiff.STATE_CONTENT]): a Compose
+   * field often sits in a clickable wrapper with the same center, and the focus of a legacy field
+   * is the focus of the migrated field, not of its wrapper ([AffordanceDiff.pairActionable]).
+   */
+  private fun compareStates(
+    legacy: ScreenState,
+    migrated: ScreenState,
+    exclusions: List<ExclusionPair>,
+  ): List<Finding> {
+    val pairs =
+      AffordanceDiff.pairActionable(
+        AffordanceDiff.actionable(legacy.aspects),
+        AffordanceDiff.actionable(migrated.aspects),
+      )
+    val findings = ArrayList<Finding>()
+    for (match in pairs) {
+      AffordanceDiff.compareState(match.legacy, match.migrated)?.let { findings += it }
+    }
+    return ExclusionDiff.apply(legacy, migrated, exclusions, findings)
+  }
+
+  /**
+   * Pairs and compares the aspects that show text ([TextDiff]). Texts left over by equal characters
+   * pair by their whole text ([TextDiff.wholeContent]: a text one screen ellipsizes and the other
+   * does not), and then by overlap, also after following the shift of the texts already paired in
+   * their container ([AspectMatcher.Neighborhood]). A text left without a partner is unverified
+   * where it overlaps a node that the other screen could not observe.
+   */
+  private fun compareTexts(
+    legacy: List<Aspect>,
+    migrated: List<Aspect>,
+    legacyUnverified: List<UnverifiedAspect>,
+    migratedUnverified: List<UnverifiedAspect>,
+    tolerances: Tolerances,
+    scope: AnchorScope,
+    neighborhood: AspectMatcher.Neighborhood,
+  ): List<Finding> {
+    val findings = ArrayList<Finding>()
+    val texts =
+      AspectMatcher.match(
+        texts(legacy),
+        texts(migrated),
+        scope,
+        content = { checkNotNull(TextDiff.content(it)) { "$it shows no text" } },
+        whole = TextDiff::wholeContent,
+        neighborhood = neighborhood,
+      )
+    for (match in texts.matches) {
+      findings += TextDiff.compare(match.legacy, match.migrated, tolerances)
+    }
+    unpaired(texts, legacyUnverified, migratedUnverified, findings)
+    return findings
+  }
+
+  /**
+   * Pairs and compares the images ([ImageDiff]), in four steps:
+   * 1. images with images ([AspectMatcher.matchSimilar]);
+   * 2. the images left over with the drawables of the other screen, first those that [ImageDiff]
+   *    matches in every dimension and then those that overlap, so that an image drawn as a
+   *    background or a `Canvas` on the other screen is compared rather than missing;
+   * 3. an image whose pixels are unobservable ([UnverifiedAspect.unobservable]) is paired first
+   *    with the unobservable image of the other screen that overlaps it most (the same image, whose
+   *    pixels neither capture could separate: [pairUnobservableImages]), and else with the image
+   *    left over, or else the drawable drawn by a node with no other node over the image, of the
+   *    other screen that overlaps it most ([pairUnobservable]);
+   * 4. an image still unpaired is unverified where it overlaps a node that the other screen could
+   *    not observe, as a text is, and otherwise missing or unexpected.
+   *
+   * The drawables still unpaired make no finding and are added to [unpairedDrawables].
+   */
+  private fun compareImages(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
+    legacyUnverified: List<UnverifiedAspect>,
+    migratedUnverified: List<UnverifiedAspect>,
+    legacyUnobservable: List<UnverifiedAspect>,
+    migratedUnobservable: List<UnverifiedAspect>,
+    tolerances: Tolerances,
+    unpairedDrawables: MutableList<DrawableAspect>,
+    scope: AnchorScope,
+  ): List<Finding> {
+    val legacy = legacyState.aspects
+    val migrated = migratedState.aspects
+    val findings = ArrayList<Finding>()
+    val images =
+      AspectMatcher.matchSimilar(
+        legacy.filterIsInstance<ImageAspect>(),
+        migrated.filterIsInstance<ImageAspect>(),
+        scope,
+        ImageDiff::similar,
+      )
+    for (match in images.matches) {
+      findings += ImageDiff.compare(match.legacy, match.migrated, tolerances)
+    }
+    val legacyToDrawables =
+      pairWithDrawables(
+        images.unmatchedLegacy,
+        migrated.filterIsInstance<DrawableAspect>(),
+        tolerances,
+        findings,
+      )
+    val drawablesToMigrated =
+      pairWithDrawables(
+        legacy.filterIsInstance<DrawableAspect>(),
+        images.unmatchedMigrated,
+        tolerances,
+        findings,
+      )
+    val legacyLeft = ArrayList(legacyToDrawables.unmatchedLegacy)
+    val migratedLeft = ArrayList(drawablesToMigrated.unmatchedMigrated)
+    val migratedDrawablesLeft = ArrayList(legacyToDrawables.unmatchedMigrated)
+    val legacyDrawablesLeft = ArrayList(drawablesToMigrated.unmatchedLegacy)
+    val legacyUnobservableLeft = ArrayList(legacyUnobservable)
+    val migratedUnobservableLeft = ArrayList(migratedUnobservable)
+    pairUnobservableImages(legacyUnobservableLeft, migratedUnobservableLeft, findings)
+    pairUnobservable(
+      legacyUnobservableLeft,
+      migratedLeft,
+      migratedDrawablesLeft,
+      migratedState.nodes,
+      legacySide = true,
+      findings,
+    )
+    pairUnobservable(
+      migratedUnobservableLeft,
+      legacyLeft,
+      legacyDrawablesLeft,
+      legacyState.nodes,
+      legacySide = false,
+      findings,
+    )
+    unpaired(
+      AspectMatcher.Result(emptyList(), legacyLeft, migratedLeft),
+      legacyUnverified,
+      migratedUnverified,
+      findings,
+    )
+    unpairedDrawables += legacyDrawablesLeft.filterIsInstance<DrawableAspect>()
+    unpairedDrawables += migratedDrawablesLeft.filterIsInstance<DrawableAspect>()
+    return findings
+  }
+
+  /**
+   * Step 3 of [compareImages]: pairs each of [unobservable], images of one screen ([legacySide]
+   * tells which) whose pixels are unknown, with the one of [images] of the other screen that
+   * overlaps it most, removing it from [images], or else with the one of [drawables] that overlaps
+   * it most among those that can stand in for an image there ([standsInForImage], with [nodes], the
+   * nodes of the other screen), removing it from [drawables]. A pair checks that an image is drawn
+   * there ([IMAGE_DRAWN], component) and lists the pixels as [Verdict.UNOBSERVABLE] (style); an
+   * image without a partner is missing or unexpected.
+   */
+  private fun pairUnobservable(
+    unobservable: List<UnverifiedAspect>,
+    images: MutableList<InkAspect>,
+    drawables: MutableList<InkAspect>,
+    nodes: List<CaptureNode>,
+    legacySide: Boolean,
+    findings: MutableList<Finding>,
+  ) {
+    val children = HashMap<NodeId, MutableList<CaptureNode>>()
+    for (node in nodes) {
+      val parent = node.parentId ?: continue
+      val list = children.getOrPut(parent) { ArrayList() }
+      list.add(node)
+    }
+    class PairCandidate(
+      val aspect: UnverifiedAspect,
+      val partner: InkAspect,
+      val share: Float,
+      val shared: Float,
+    )
+    fun bestPairs(
+      candidates: List<InkAspect>,
+      filter: (UnverifiedAspect, InkAspect) -> Boolean,
+    ): List<PairCandidate> {
+      val out = ArrayList<PairCandidate>()
+      for (aspect in unobservable) {
+        for (candidate in candidates) {
+          if (!filter(aspect, candidate)) continue
+          val smaller = minOf(area(aspect.bounds), area(candidate.bounds))
+          if (smaller <= 0f) continue
+          val shared = aspect.bounds.overlapArea(candidate.bounds)
+          val share = shared / smaller
+          if (share >= UNOBSERVABLE_PAIR_OVERLAP) {
+            out += PairCandidate(aspect, candidate, share, shared)
+          }
+        }
+      }
+      return out.sortedWith(
+        compareByDescending<PairCandidate> { it.share }.thenByDescending { it.shared }
+      )
+    }
+    val pairedAspects = Collections.newSetFromMap(IdentityHashMap<UnverifiedAspect, Boolean>())
+    val pairedPartners = Collections.newSetFromMap(IdentityHashMap<InkAspect, Boolean>())
+    val matchedPartner = IdentityHashMap<UnverifiedAspect, InkAspect>()
+    for (c in bestPairs(images) { _, _ -> true }) {
+      if (c.aspect in pairedAspects || c.partner in pairedPartners) continue
+      pairedAspects += c.aspect
+      pairedPartners += c.partner
+      matchedPartner[c.aspect] = c.partner
+      images.remove(c.partner)
+    }
+    for (c in
+      bestPairs(drawables) { aspect, d ->
+        aspect !in pairedAspects && standsInForImage(d, aspect.bounds, children, nodes)
+      }) {
+      if (c.aspect in pairedAspects || c.partner in pairedPartners) continue
+      pairedAspects += c.aspect
+      pairedPartners += c.partner
+      matchedPartner[c.aspect] = c.partner
+      drawables.remove(c.partner)
+    }
+    for (aspect in unobservable) {
+      val partner = matchedPartner[aspect]
+      if (partner == null) {
+        findings += if (legacySide) Finding.missing(aspect) else Finding.unexpected(aspect)
+        continue
+      }
+      val checks =
+        listOf(
+          Check(IMAGE_DRAWN, Verdict.MATCHED, null, null),
+          Check(aspect.reason, Verdict.UNOBSERVABLE, null, null, Category.STYLE),
+        )
+      findings +=
+        if (legacySide) Finding(aspect, partner, checks) else Finding(partner, aspect, checks)
+    }
+  }
+
+  /**
+   * Whether [drawable] can stand in for an image within [bounds] whose pixels are unobservable: no
+   * node drawn over it there, neither a node below the node that draws it ([children]) nor a node
+   * drawn after it ([nodes] are in drawing order), overlaps [bounds]. A drawable that only shows
+   * behind other content there, such as the background of a window's root or of a container, or a
+   * full-screen background layer that later siblings cover, is not an image drawn there; the
+   * drawable of a leaf with nothing over it, such as a `Canvas`, is.
+   */
+  private fun standsInForImage(
+    drawable: InkAspect,
+    bounds: PxRect,
+    children: Map<NodeId, List<CaptureNode>>,
+    nodes: List<CaptureNode>,
+  ): Boolean {
+    val stack = ArrayDeque<NodeId>()
+    stack.addLast(drawable.nodeId)
+    val below = HashSet<NodeId>()
+    while (stack.isNotEmpty()) {
+      val childNodes = children[stack.removeLast()] ?: continue
+      for (child in childNodes) {
+        if (child.bounds.overlapArea(bounds) > 0f) return false
+        below += child.id
+        stack.addLast(child.id)
+      }
+    }
+    val ancestors = HashSet<NodeId>()
+    val parentOf = nodes.associate { it.id to it.parentId }
+    var up = parentOf[drawable.nodeId]
+    while (up != null && ancestors.add(up)) {
+      up = parentOf[up]
+    }
+    val index = nodes.indexOfFirst { it.id == drawable.nodeId }
+    if (index < 0) return true
+    for (later in nodes.subList(index + 1, nodes.size)) {
+      if (later.id in below || later.id in ancestors) continue
+      if (later.bounds.overlapArea(bounds) > 0f) return false
+    }
+    return true
+  }
+
+  /**
+   * Step 3 of [compareImages], before [pairUnobservable]: pairs images of [legacy] whose pixels are
+   * unobservable with images of [migrated], unobservable too, at the same place, and removes both
+   * from their lists. Two images are at the same place when they share at least
+   * [UNOBSERVABLE_PAIR_OVERLAP] of the smaller one's area; pairs are taken best overlap first over
+   * all images, so a large image cannot take a small one's partner. Neither pixel set can be
+   * compared, but an image is drawn there on both screens ([IMAGE_DRAWN]). Without this step each
+   * would pair with whatever else overlaps it on the other screen, such as the drawable of the
+   * window's root, a node of another kind whose place in the tree (its lists) differs.
+   */
+  private fun pairUnobservableImages(
+    legacy: MutableList<UnverifiedAspect>,
+    migrated: MutableList<UnverifiedAspect>,
+    findings: MutableList<Finding>,
+  ) {
+    class Candidate(val legacy: UnverifiedAspect, val migrated: UnverifiedAspect, val share: Float)
+    val candidates = ArrayList<Candidate>()
+    for (l in legacy) {
+      for (m in migrated) {
+        val smaller = minOf(area(l.bounds), area(m.bounds))
+        if (smaller <= 0f) continue
+        val share = l.bounds.overlapArea(m.bounds) / smaller
+        if (share >= UNOBSERVABLE_PAIR_OVERLAP) candidates += Candidate(l, m, share)
+      }
+    }
+    val pairedLegacy = Collections.newSetFromMap(IdentityHashMap<UnverifiedAspect, Boolean>())
+    val pairedMigrated = Collections.newSetFromMap(IdentityHashMap<UnverifiedAspect, Boolean>())
+    for (c in candidates.sortedByDescending { it.share }) {
+      if (c.legacy in pairedLegacy || c.migrated in pairedMigrated) continue
+      pairedLegacy += c.legacy
+      pairedMigrated += c.migrated
+      val reasons = setOf(c.legacy.reason, c.migrated.reason)
+      findings +=
+        Finding(
+          c.legacy,
+          c.migrated,
+          listOf(Check(IMAGE_DRAWN, Verdict.MATCHED, null, null)) +
+            reasons.map { Check(it, Verdict.UNOBSERVABLE, null, null, Category.STYLE) },
+        )
+    }
+    legacy.removeAll(pairedLegacy)
+    migrated.removeAll(pairedMigrated)
+  }
+
+  /**
+   * The share of the smaller image's area that two unobservable images must have in common to be
+   * the same image ([pairUnobservableImages]).
+   */
+  private const val UNOBSERVABLE_PAIR_OVERLAP = 0.5f
+
+  private fun area(bounds: PxRect): Float = bounds.width * bounds.height
+
+  /**
+   * Step 2 of [compareImages]: pairs [legacy] with [migrated], images on one side and drawables on
+   * the other, adds a finding for each pair, and returns the pairing.
+   */
+  private fun pairWithDrawables(
+    legacy: List<InkAspect>,
+    migrated: List<InkAspect>,
+    tolerances: Tolerances,
+    findings: MutableList<Finding>,
+  ): AspectMatcher.Result<InkAspect> {
+    val result =
+      AspectMatcher.matchSimilar(legacy, migrated) { l, m ->
+        ImageDiff.compare(l, m, tolerances).verdict == Verdict.MATCHED
+      }
+    for (match in result.matches) {
+      findings += ImageDiff.compare(match.legacy, match.migrated, tolerances)
+    }
+    return result
+  }
+
+  /**
+   * Pairs and compares the affordances of one state ([AffordanceDiff]), for the report only; the
+   * toggle states are compared apart by [compareToggles]. An unobserved node does not make an
+   * affordance unverified: the affordance comes from the accessibility node, which is observed
+   * regardless.
+   */
+  private fun compareAffordances(legacy: List<Aspect>, migrated: List<Aspect>): List<Finding> {
+    val findings = ArrayList<Finding>()
+    val affordances =
+      AspectMatcher.match(
+        legacy.filterIsInstance<AffordanceAspect>(),
+        migrated.filterIsInstance<AffordanceAspect>(),
+        AffordanceDiff::content,
+      )
+    for (match in affordances.matches) {
+      findings += AffordanceDiff.compare(match.legacy, match.migrated)
+    }
+    unpaired(affordances, emptyList(), emptyList(), findings)
+    return findings
+  }
+
+  /**
+   * Pairs and compares the content descriptions of one state ([ContentDescriptionDiff]), for the
+   * report only, as affordances are: descriptions are paired by their characters, then by the
+   * overlap of their nodes' bounds ([ContentDescriptionDiff.pair]), and never with drawn text; a
+   * description left without a partner is missing or unexpected (docs/diff.md, "Content
+   * descriptions"). An unobserved node does not make a description unverified: the description
+   * comes from the accessibility node, which is observed regardless.
+   */
+  private fun compareDescriptions(legacy: List<Aspect>, migrated: List<Aspect>): List<Finding> {
+    val result =
+      ContentDescriptionDiff.pair(
+        legacy.filterIsInstance<ContentDescriptionAspect>(),
+        migrated.filterIsInstance<ContentDescriptionAspect>(),
+      )
+    val findings = ArrayList<Finding>()
+    for (match in result.matches) {
+      findings += ContentDescriptionDiff.compare(match.legacy, match.migrated)
+    }
+    unpaired(result, emptyList(), emptyList(), findings)
+    return findings
+  }
+
+  /**
+   * Returns the [aspects] that show text, and rejects aspects the diff cannot compare: every kind
+   * that is not text must be one that another step of the diff compares.
+   */
+  private fun texts(aspects: List<Aspect>): List<Aspect> {
+    val texts = ArrayList<Aspect>()
+    for (aspect in aspects) {
+      when {
+        TextDiff.content(aspect) != null -> texts += aspect
+        aspect is UnverifiedAspect ||
+          aspect is ExcludedRegionAspect ||
+          aspect is AffordanceAspect ||
+          aspect is InkAspect ||
+          aspect is ContentDescriptionAspect -> {}
+        else -> throw IllegalArgumentException("No diff for the aspect of node ${aspect.nodeId}")
+      }
+    }
+    return texts
+  }
+
+  /** Adds a finding for every aspect of [result] left without a partner. */
+  private fun unpaired(
+    result: AspectMatcher.Result<*>,
+    legacyUnverified: List<UnverifiedAspect>,
+    migratedUnverified: List<UnverifiedAspect>,
+    findings: MutableList<Finding>,
+  ) {
+    for (aspect in result.unmatchedLegacy) {
+      findings +=
+        if (overlapsAny(aspect.bounds, migratedUnverified)) {
+          Finding.unverified(aspect, null, "the migrated screen could not observe this area")
+        } else {
+          Finding.missing(aspect)
+        }
+    }
+    for (aspect in result.unmatchedMigrated) {
+      findings +=
+        if (overlapsAny(aspect.bounds, legacyUnverified)) {
+          Finding.unverified(null, aspect, "the legacy screen could not observe this area")
+        } else {
+          Finding.unexpected(aspect)
+        }
+    }
+  }
+
+  /** Whether [bounds] share an area larger than zero with the bounds of any of [unverified]. */
+  private fun overlapsAny(bounds: PxRect, unverified: List<UnverifiedAspect>): Boolean =
+    unverified.any {
+      bounds overlaps it.bounds
+    }
+}

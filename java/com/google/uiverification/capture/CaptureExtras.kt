@@ -1,0 +1,69 @@
+/*
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.uiverification.capture
+
+/**
+ * Optional data a capture records besides the aspects; nothing by default (byte-identical
+ * captures).
+ *
+ * @property screenshots whether each trace records a screenshot of its initial screen and of every
+ *   settled step ([Screenshots], docs/screenshots.md). Screenshots are for people: the diff never
+ *   reads them.
+ * @property frames whether, and how, each step records frames of its screen while it moves, or
+ *   `null` for none ([FrameSampling]).
+ */
+data class CaptureExtras(
+  val accessibility: Boolean = false,
+  val testSelectors: Boolean = false,
+  val screenshots: Boolean = false,
+  val frames: FrameSampling? = null,
+) {
+  companion object {
+    val NONE = CaptureExtras()
+  }
+}
+
+/**
+ * Frames sampled while a step's screen moves (docs/regression_motion.md, "Frames while a step
+ * settles"): after the action is dispatched, the screen is captured every [intervalMs] of the
+ * clock, at most [max] times, until it stops changing. Meant for regression checks of one toolkit
+ * against itself; the frames never decide a verdict.
+ *
+ * @property intervalMs the clock between two frames. The clock moves by frames of 16 ms, so a frame
+ *   is taken at the first frame at or after each multiple of it (48 ms: every third frame).
+ * @property max the most frames of one step.
+ * @property infiniteAnimations whether infinite Compose animations run while frames are sampled,
+ *   from a step's action (or the screen's launch) until the step settles, where a Compose test rule
+ *   would stop them (docs/regression_motion.md, "Infinite animations"). Needs a clock that can let
+ *   them run ([TraceClock.runInfiniteAnimations]). The settle stops them, so the settled screen
+ *   shows them where they were then; one that stopped stays there until it is composed again.
+ */
+data class FrameSampling(
+  val intervalMs: Long = DEFAULT_INTERVAL_MS,
+  val max: Int = DEFAULT_MAX,
+  val infiniteAnimations: Boolean = true,
+) {
+  init {
+    require(intervalMs > 0) { "The frame interval must be positive: $intervalMs" }
+    require(max > 0) { "The most frames must be positive: $max" }
+  }
+
+  companion object {
+    const val DEFAULT_INTERVAL_MS = 48L
+    const val DEFAULT_MAX = 20
+  }
+}

@@ -1,0 +1,437 @@
+/*
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.uiverification.diff
+
+import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.DisplayProfile
+import com.google.uiverification.aspect.FrameCapture
+import com.google.uiverification.aspect.ImageAspect
+import com.google.uiverification.aspect.ProfileCaptures
+import com.google.uiverification.aspect.TextAspect
+import com.google.uiverification.aspect.TraceCapture
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Frame `index` of a step on both sides, and their screen diff.
+ *
+ * @property report the diff of the two frames, or `null` when the frame is on one side only: one
+ *   side's screen stopped moving earlier, so its animation got shorter or longer.
+ */
+class FrameComparison(
+  val index: Int,
+  val legacy: FrameCapture?,
+  val migrated: FrameCapture?,
+  val report: DiffReport?,
+) {
+  /** Whether the two frames differ in anything the diff checks, style included. */
+  val differs: Boolean
+    get() = report == null || report.verdict != Verdict.MATCHED
+
+  /** The clock offset of the frame, from whichever side has it. */
+  val offsetMs: Long
+    get() = legacy?.offsetMs ?: migrated?.offsetMs ?: 0L
+}
+
+/** When frames were sampled. */
+enum class FramePhase {
+  /** The trace's screen from its launch until it first settled. */
+  OPENING,
+
+  /** A swipe or drag while the finger moved. */
+  GESTURE,
+
+  /** A step's screen after its action, until it settled. */
+  SETTLE,
+}
+
+/**
+ * The frames of step [step] of trace [trace] in [phase], compared frame by frame; [step] is
+ * [FrameDiff.OPENING] for the frames of the trace's screen before it first settled.
+ */
+class StepFrames(
+  val trace: String,
+  val step: Int,
+  val frames: List<FrameComparison>,
+  val phase: FramePhase = if (step == FrameDiff.OPENING) FramePhase.OPENING else FramePhase.SETTLE,
+) {
+  /** The step as reports name it: `step <n>`, `step <n> gesture`, or `opening`. */
+  val name: String
+    get() =
+      when (phase) {
+        FramePhase.OPENING -> "opening"
+        FramePhase.GESTURE -> "step $step gesture"
+        FramePhase.SETTLE -> "step $step"
+      }
+
+  /** The first frame that differs, or `null` when the motion of the step is the same. */
+  val firstDifference: FrameComparison?
+    get() = frames.firstOrNull { it.differs }
+}
+
+/**
+ * Where an element is in one frame: its bounds in screen pixels, rounded to whole pixels, and its
+ * opacity when the capture reads it (texts and images).
+ */
+data class FrameSample(
+  val left: Int,
+  val top: Int,
+  val width: Int,
+  val height: Int,
+  val opacity: Float? = null,
+)
+
+/**
+ * How one element moved over the frames of a step on each side: its sample in each frame, `null` in
+ * a frame where it is not on the screen (or the side has no such frame).
+ *
+ * @property element the element, as reports name it ('text' for a text).
+ */
+class Trajectory(
+  val element: String,
+  val offsets: List<Long>,
+  val legacy: List<FrameSample?>,
+  val migrated: List<FrameSample?>,
+) {
+  /** Whether the element moved differently on the two sides. */
+  val changed: Boolean
+    get() = legacy != migrated
+
+  private fun hundredths(value: Float): String = ((value * 100).roundToInt() / 100.0).toString()
+
+  /** One side's motion in words: each dimension that changed, first to last, and its frames. */
+  fun describe(samples: List<FrameSample?>): String {
+    val present = samples.filterNotNull()
+    if (present.isEmpty()) return "not shown"
+    val first = present.first()
+    val last = present.last()
+    val parts = ArrayList<String>()
+    if (first.left != last.left) parts.add("x ${first.left}->${last.left}")
+    if (first.top != last.top) parts.add("y ${first.top}->${last.top}")
+    if (first.width != last.width) parts.add("width ${first.width}->${last.width}")
+    if (first.height != last.height) parts.add("height ${first.height}->${last.height}")
+    val o1 = first.opacity
+    val o2 = last.opacity
+    if (o1 != null && o2 != null && o1 != o2) {
+      parts.add("opacity ${hundredths(o1)}->${hundredths(o2)}")
+    }
+    if (parts.isEmpty() && present.distinct().size > 1) {
+      // It moved and came back: name the range of each dimension that changed on the way.
+      fun range(name: String, values: List<Int>) {
+        if (values.distinct().size > 1) parts.add("$name ${values.min()}..${values.max()}")
+      }
+      range("x", present.map { it.left })
+      range("y", present.map { it.top })
+      range("width", present.map { it.width })
+      range("height", present.map { it.height })
+      val opacities = present.mapNotNull { it.opacity }.distinct()
+      if (opacities.size > 1) {
+        parts.add("opacity ${hundredths(opacities.min())}..${hundredths(opacities.max())}")
+      }
+      parts.add("back where it started")
+    }
+    if (parts.isEmpty()) parts.add("still at x ${first.left}, y ${first.top}")
+    val shown = samples.indexOfFirst { it != null }
+    val until = samples.indexOfLast { it != null }
+    return parts.joinToString(", ") + " over frames $shown..$until"
+  }
+}
+
+/**
+ * Compares the frames that two captures of the same screen sampled while their steps moved
+ * (docs/regression_motion.md, "Frames while a step settles").
+ *
+ * Frame `i` of a step is compared with frame `i` of the same step of the trace of the same name on
+ * the other side, with the diff of settled screens ([Diff.diff]): bounds, text, images, visibility,
+ * and style. Both sides run on the same virtual clock, so in a regression check (one toolkit
+ * against itself) the frames of an unchanged screen are the same, and a difference is a change of
+ * its motion. A frame on one side only means that one side stopped moving earlier.
+ *
+ * The comparison is reported apart unless [DiffConfig.frames] is [DiffConfig.Mode.STRICT], where
+ * [EquivalenceMatcher] turns a step with a [StepFrames.firstDifference] into an [Verdict.UNMATCHED]
+ * [Category.COMPONENT] check; its findings include style. Between a View screen and its Compose
+ * migration, frames differ even when both are correct (docs/regression_motion.md, "Why the
+ * migration check does not decide on these").
+ */
+object FrameDiff {
+
+  /** The steps of [legacy] and [migrated] with frames on either side, profile by profile. */
+  fun diff(
+    legacy: Map<DisplayProfile, ProfileCaptures>,
+    migrated: Map<DisplayProfile, ProfileCaptures>,
+    config: DiffConfig = DiffConfig(),
+  ): Map<DisplayProfile, List<StepFrames>> {
+    val result = LinkedHashMap<DisplayProfile, List<StepFrames>>()
+    for ((profile, l) in legacy) {
+      val m = migrated[profile] ?: continue
+      val steps = diff(l.traces, m.traces, config)
+      if (steps.isNotEmpty()) result[profile] = steps
+    }
+    return result
+  }
+
+  /** The steps of the traces of [legacy] and [migrated], paired by name, with frames on a side. */
+  fun diff(
+    legacy: List<TraceCapture>,
+    migrated: List<TraceCapture>,
+    config: DiffConfig = DiffConfig(),
+  ): List<StepFrames> {
+    val byName = migrated.associateBy { it.name }
+    val result = ArrayList<StepFrames>()
+    for (l in legacy) {
+      val m = byName[l.name] ?: continue
+      if (l.initialFrames.isNotEmpty() || m.initialFrames.isNotEmpty()) {
+        result.add(StepFrames(l.name, OPENING, compare(l.initialFrames, m.initialFrames, config)))
+      }
+      for ((index, step) in l.steps.withIndex()) {
+        val other = m.steps.getOrNull(index) ?: continue
+        if (other.action != step.action) break
+        if (step.gestureFrames.isNotEmpty() || other.gestureFrames.isNotEmpty()) {
+          val frames = compare(step.gestureFrames, other.gestureFrames, config)
+          result.add(StepFrames(l.name, index, frames, FramePhase.GESTURE))
+        }
+        if (step.frames.isEmpty() && other.frames.isEmpty()) continue
+        result.add(StepFrames(l.name, index, compare(step.frames, other.frames, config)))
+      }
+    }
+    return result
+  }
+
+  /** The step index of the frames of a trace's screen before it first settled. */
+  const val OPENING = -1
+
+  private fun compare(
+    legacy: List<FrameCapture>,
+    migrated: List<FrameCapture>,
+    config: DiffConfig,
+  ): List<FrameComparison> {
+    val frames = ArrayList<FrameComparison>()
+    for (i in 0 until maxOf(legacy.size, migrated.size)) {
+      val a = legacy.getOrNull(i)
+      val b = migrated.getOrNull(i)
+      val report = if (a != null && b != null) Diff.diff(a.capture, b.capture, config) else null
+      frames.add(FrameComparison(i, a, b, report))
+    }
+    return frames
+  }
+
+  /**
+   * The text report: one line per profile and step with frames, and for a step whose motion
+   * changed, its first differing frame by its clock offset and up to [limit] of its differences.
+   * The heading says whether the motion decides, by [mode] ([DiffConfig.frames]).
+   */
+  fun summary(
+    results: Map<DisplayProfile, List<StepFrames>>,
+    limit: Int = 3,
+    mode: DiffConfig.Mode = DiffConfig.Mode.REPORT,
+  ): String = buildString {
+    val decides =
+      if (mode == DiffConfig.Mode.STRICT) "strict: a changed step decides the component verdict"
+      else REPORT_ONLY
+    appendLine("motion ($decides; frames compared one by one):")
+    if (results.isEmpty()) {
+      appendIndentedLine(1, "no frames sampled")
+      return@buildString
+    }
+    for ((profile, steps) in results) {
+      for (step in steps) {
+        val l = step.frames.count { it.legacy != null }
+        val m = step.frames.count { it.migrated != null }
+        appendIndented(1, "${profile.name} ${step.trace} ${step.name}: $l -> $m frames, ")
+        val first = step.firstDifference
+        if (first == null) {
+          appendLine("same motion")
+          continue
+        }
+        val differing = step.frames.count { it.differs }
+        appendLine("MOTION CHANGED in $differing frames, first at +${first.offsetMs} ms")
+        for (fault in invariantFaults(step)) appendIndentedLine(2, "fault: $fault")
+        val changed = trajectories(step).filter { it.changed }
+        for (t in changed.take(limit)) {
+          appendIndentedLine(
+            2,
+            "${t.element}: ${t.describe(t.legacy)}; now ${t.describe(t.migrated)}",
+          )
+        }
+        if (changed.isEmpty()) {
+          for (line in differences(first).take(limit)) appendIndentedLine(2, line)
+        }
+      }
+    }
+  }
+
+  /**
+   * The elements that move in the frames of [step] on either side, with their samples, those that
+   * moved differently first, at most [limit] of them. An element is a text, named by its text, or
+   * any other aspect, named by its kind and node; the first aspect of each name in a frame is used.
+   */
+  fun trajectories(step: StepFrames, limit: Int = 8): List<Trajectory> {
+    val legacy = ArrayList<Map<String, FrameSample>?>(step.frames.size)
+    val migrated = ArrayList<Map<String, FrameSample>?>(step.frames.size)
+    val names = LinkedHashSet<String>()
+    for (frame in step.frames) {
+      val lSamples = frame.legacy?.let { samples(it) }
+      val mSamples = frame.migrated?.let { samples(it) }
+      legacy.add(lSamples)
+      migrated.add(mSamples)
+      lSamples?.keys?.let(names::addAll)
+      mSamples?.keys?.let(names::addAll)
+    }
+    val result = ArrayList<Trajectory>()
+    for (name in names) {
+      val l = legacy.map { it?.get(name) }
+      val m = migrated.map { it?.get(name) }
+      val moves = l.filterNotNull().distinct().size > 1 || m.filterNotNull().distinct().size > 1
+      if (!moves && l == m) continue
+      result.add(Trajectory(name, step.frames.map { it.offsetMs }, l, m))
+    }
+    return result.sortedByDescending { it.changed }.take(limit)
+  }
+
+  /**
+   * Motion faults that one side has and the other does not, in [step]: an element that
+   * moves back against its direction along x or y (a jump: down, then back up), or that leaves the
+   * screen and comes back (a flicker), by more than [slackPx]. They hold for any correct
+   * implementation, so unlike frame by frame comparison they apply between two toolkits too
+   * (docs/regression_motion.md, "Diff"). A spring that overshoots its end also reverses; such
+   * motion is reported only when the other side does not do it too. Report-only.
+   */
+  fun invariantFaults(step: StepFrames, slackPx: Int = 1): List<String> {
+    val faults = ArrayList<String>()
+    for (t in trajectories(step, limit = Int.MAX_VALUE)) {
+      val (lx, ly) = reversals(t.legacy, slackPx)
+      val (mx, my) = reversals(t.migrated, slackPx)
+      fault(faults, t.element, "moves back and forth along x", lx, mx)
+      fault(faults, t.element, "moves back and forth along y", ly, my)
+      val (lf, mf) = Pair(flickers(t.legacy), flickers(t.migrated))
+      fault(faults, t.element, "disappears and comes back", lf, mf)
+    }
+    return faults
+  }
+
+  private fun fault(
+    faults: MutableList<String>,
+    element: String,
+    what: String,
+    l: Boolean,
+    m: Boolean,
+  ) {
+    if (m && !l) faults.add("$element $what on the right side only")
+    if (l && !m) faults.add("$element $what on the left side only")
+  }
+
+  /** Whether [samples] reverse direction along x, and along y, by more than [slackPx]. */
+  private fun reversals(samples: List<FrameSample?>, slackPx: Int): Pair<Boolean, Boolean> {
+    val present = samples.filterNotNull()
+    val x = reverses(present.map { it.left }, slackPx)
+    val y = reverses(present.map { it.top }, slackPx)
+    return Pair(x, y)
+  }
+
+  private fun reverses(values: List<Int>, slackPx: Int): Boolean {
+    var direction = 0
+    var anchor = values.firstOrNull() ?: return false
+    for (value in values.drop(1)) {
+      val delta = value - anchor
+      if (direction != 0 && delta * direction > 0) {
+        // Further the same way, by any amount: a reversal is measured from the furthest point.
+        anchor = value
+        continue
+      }
+      if (abs(delta) > slackPx) {
+        val d = if (delta > 0) 1 else -1
+        if (direction != 0 && d != direction) return true
+        direction = d
+        anchor = value
+      }
+    }
+    return false
+  }
+
+  /** Whether an element shown in some frame is missing in a later one and shown again after it. */
+  private fun flickers(samples: List<FrameSample?>): Boolean {
+    var seenPresent = false
+    var seenGap = false
+    for (sample in samples) {
+      if (sample != null) {
+        if (seenGap) return true
+        seenPresent = true
+      } else if (seenPresent) {
+        seenGap = true
+      }
+    }
+    return false
+  }
+
+  private fun samples(frame: FrameCapture): Map<String, FrameSample> {
+    val samples = LinkedHashMap<String, FrameSample>()
+    for (aspect in frame.capture.state.aspects) {
+      val name = label(aspect)
+      if (name in samples) continue
+      val b = aspect.bounds
+      val opacity =
+        when (aspect) {
+          is TextAspect -> aspect.opacity
+          is ImageAspect -> aspect.opacity
+          else -> null
+        }
+      samples[name] =
+        FrameSample(
+          b.left.roundToInt(),
+          b.top.roundToInt(),
+          (b.right - b.left).roundToInt(),
+          (b.bottom - b.top).roundToInt(),
+          opacity,
+        )
+    }
+    return samples
+  }
+
+  /** The differences of [frame], one line each, for human-readable reports. */
+  fun differences(frame: FrameComparison): List<String> {
+    val report =
+      frame.report
+        ?: return listOf(
+          if (frame.legacy == null) "frame only after the change: the screen moves longer"
+          else "frame only before the change: the screen stops moving earlier"
+        )
+    val lines = ArrayList<String>()
+    for (finding in report.findings + report.states + report.accessibility + report.selectors) {
+      for (check in finding.checks) {
+        if (check.verdict == Verdict.MATCHED || check.verdict == Verdict.UNOBSERVABLE) continue
+        val who = label(finding.legacy ?: finding.migrated)
+        val before = check.legacy ?: "absent"
+        val after = check.migrated ?: "absent"
+        lines.add("$who ${check.dimension}: $before -> $after")
+      }
+    }
+    for (check in report.screenChecks) {
+      if (check.verdict != Verdict.MATCHED) {
+        lines.add("${check.dimension}: ${check.legacy} -> ${check.migrated}")
+      }
+    }
+    return lines
+  }
+
+  private fun label(aspect: Aspect?): String =
+    when (aspect) {
+      null -> "?"
+      is TextAspect -> "'${aspect.text}'"
+      else -> "${MigrationScope.aspectKind(aspect).lowercase(Locale.ROOT)} ${aspect.nodeId.value}"
+    }
+}

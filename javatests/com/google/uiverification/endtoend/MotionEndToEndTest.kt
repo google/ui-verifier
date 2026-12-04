@@ -1,0 +1,474 @@
+/*
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.uiverification.endtoend
+
+import android.animation.ValueAnimator
+import android.graphics.Color as AndroidColor
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.IntOffset
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.common.truth.Truth.assertThat
+import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.DragSpec
+import com.google.uiverification.aspect.FrameCapture
+import com.google.uiverification.aspect.TextAspect
+import com.google.uiverification.aspect.TraceCapture
+import com.google.uiverification.aspect.TraceJson
+import com.google.uiverification.aspect.UiAction
+import com.google.uiverification.aspect.UiTarget
+import com.google.uiverification.capture.CaptureExtras
+import com.google.uiverification.capture.FrameSampling
+import com.google.uiverification.capture.TraceScenario
+import com.google.uiverification.diff.Diff
+import com.google.uiverification.diff.FrameDiff
+import com.google.uiverification.diff.Verdict
+import kotlin.math.roundToInt
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Frames sampled while a step moves (docs/regression_motion.md): a Compose panel that slides and
+ * fades in, a panel that slides in as the screen opens, a View that a `ValueAnimator` moves, a step
+ * that moves nothing, an endless View animation, and infinite Compose animations, which run while
+ * frames are sampled and stop when the screen settles. Checks that frames follow the motion on the
+ * virtual clock, that a rerun samples the same frames, and that a change of the motion alone is
+ * found in the frames while the settled screens match.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w400dp-h800dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MotionEndToEndTest {
+
+  @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+  private val harness = TraceHarness(rule)
+
+  @Before
+  fun setUp() {
+    harness.setUp()
+  }
+
+  @After
+  fun tearDown() {
+    harness.tearDown()
+  }
+
+  @Test
+  fun composeSlideIsSampledEvery48MsUntilItEnds() {
+    val step = capture { slidingPanel(it, fraction = SLIDE_FRACTION) }.steps.single()
+
+    val frames = step.frames
+    assertThat(frames.size).isAtLeast(4)
+    assertThat(frames.size).isLessThan(FrameSampling.DEFAULT_MAX)
+    assertThat(frames.first().offsetMs).isEqualTo(0L)
+    for ((index, frame) in frames.withIndex()) {
+      assertThat(frame.offsetMs).isAtLeast(index * FrameSampling.DEFAULT_INTERVAL_MS)
+    }
+    // The panel comes in from the right and stops where the settled screen has it.
+    val lefts = frames.mapNotNull { panelLeft(it) }
+    assertThat(lefts.size).isAtLeast(3)
+    for (i in 1 until lefts.size) assertThat(lefts[i]).isAtMost(lefts[i - 1])
+    assertThat(lefts.first()).isGreaterThan(lefts.last())
+    val settled = checkNotNull(step.settled) { "The step has no settled screen" }
+    val panelLeft =
+      checkNotNull(textLeft(settled.state.aspects, PANEL)) { "Settled screen has no PANEL text" }
+    assertThat(lefts.last()).isAtLeast(panelLeft)
+    // The last frame kept still moves: the frames that show the settled screen are dropped.
+    assertThat(frames.last().capture.state).isNotEqualTo(settled.state)
+  }
+
+  @Test
+  fun rerunSamplesTheSameFrames() {
+    val first = capture { slidingPanel(it, fraction = SLIDE_FRACTION) }
+    val second = capture { slidingPanel(it, fraction = SLIDE_FRACTION) }
+
+    assertThat(TraceJson.read(TraceJson.write(first))).isEqualTo(first)
+    val motion = FrameDiff.diff(listOf(first), listOf(second))
+    assertThat(motion.single().firstDifference).isNull()
+  }
+
+  @Test
+  fun changedMotionIsFoundInTheFramesWhileTheSettledScreensMatch() {
+    val before = capture { slidingPanel(it, fraction = SLIDE_FRACTION) }
+    val after = capture { slidingPanel(it, fraction = 0.25f) }
+
+    val beforeSettled =
+      checkNotNull(before.steps.single().settled) { "Before step has no settled screen" }
+    val afterSettled =
+      checkNotNull(after.steps.single().settled) { "After step has no settled screen" }
+    val settled = Diff.diff(beforeSettled, afterSettled)
+    assertThat(settled.verdict).isEqualTo(Verdict.MATCHED)
+    val first =
+      checkNotNull(FrameDiff.diff(listOf(before), listOf(after)).single().firstDifference) {
+        "Expected a frame difference"
+      }
+    assertThat(first.offsetMs).isAtMost(FrameSampling.DEFAULT_INTERVAL_MS)
+    assertThat(FrameDiff.differences(first).joinToString()).contains("'PANEL'")
+  }
+
+  @Test
+  fun openingAnimationIsSampledBeforeTheScreenFirstSettles() {
+    val trace = capture { enteringPanel(it) }
+
+    val lefts = trace.initialFrames.mapNotNull { textLeft(it, "ENTERING") }
+    assertThat(lefts.size).isAtLeast(3)
+    for (i in 1 until lefts.size) assertThat(lefts[i]).isAtMost(lefts[i - 1])
+    assertThat(TraceJson.read(TraceJson.write(trace)).initialFrames).isEqualTo(trace.initialFrames)
+    val opening = FrameDiff.diff(listOf(trace), listOf(trace)).first()
+    assertThat(opening.step).isEqualTo(FrameDiff.OPENING)
+    assertThat(opening.name).isEqualTo("opening")
+    assertThat(opening.firstDifference).isNull()
+  }
+
+  @Test
+  fun dragIsSampledWhileTheFingerMoves() {
+    val drag = UiAction.Drag(UiTarget(text = "BOX"), DragSpec(dxDp = 120f))
+    val trace =
+      harness.run("drag", listOf(drag), extras = CaptureExtras(frames = FrameSampling())) {
+        draggableBox(it)
+      }
+
+    val step = trace.steps.single()
+    val lefts = step.gestureFrames.mapNotNull { textLeft(it, "BOX") }
+    // Moves every 16 ms: a frame at the first move (16 ms) and then every 48 ms after
+    // ACTION_DOWN (48, 96, 144, ... ms), up to the frame limit.
+    assertThat(lefts.size).isAtLeast(3)
+    for (i in 1 until lefts.size) assertThat(lefts[i]).isAtLeast(lefts[i - 1])
+    assertThat(lefts.last()).isGreaterThan(lefts.first())
+    assertThat(TraceJson.read(TraceJson.write(trace))).isEqualTo(trace)
+    val phases = FrameDiff.diff(listOf(trace), listOf(trace)).map { it.name }
+    assertThat(phases).contains("step 0 gesture")
+  }
+
+  @Test
+  fun viewValueAnimatorIsSampled() {
+    val step = capture { animatedView(it) }.steps.single()
+
+    val lefts = step.frames.mapNotNull { frame -> textLeft(frame, MOVING) }
+    assertThat(lefts.size).isAtLeast(3)
+    assertThat(lefts.last()).isGreaterThan(lefts.first())
+  }
+
+  @Test
+  fun stepThatMovesNothingRecordsNoFrame() {
+    val step = capture { staticScreen(it) }.steps.single()
+
+    assertThat(step.settled).isNotNull()
+    assertThat(step.frames).isEmpty()
+  }
+
+  /**
+   * A step whose screen changes at once, with no motion between two frames, keeps no frame: the one
+   * frame before the change is followed only by frames of the settled screen.
+   */
+  @Test
+  fun stepThatChangesAtOnceRecordsNoFrame() {
+    val step = capture { instantScreen(it) }.steps.single()
+
+    val settled = checkNotNull(step.settled) { "The step has no settled screen" }
+    assertThat(textLeft(settled.state.aspects, SHOWN)).isNotNull()
+    assertThat(step.frames).isEmpty()
+  }
+
+  @Test
+  fun endlessAnimationStopsAtTheCap() {
+    val sampling = FrameSampling(intervalMs = 48, max = 5)
+    val trace =
+      harness.run("endless", listOf(SHOW), extras = CaptureExtras(frames = sampling)) {
+        endless(it)
+      }
+
+    // The sampling stops at the cap; the settle after it is bounded as before.
+    assertThat(trace.steps.single().frames).hasSize(5)
+  }
+
+  @Test
+  fun infiniteComposeAnimationRunsWhileFramesAreSampledAndStopsToSettle() {
+    val sampling = FrameSampling(intervalMs = 48, max = 14)
+    val trace =
+      harness.run("pulse", listOf(SHOW), extras = CaptureExtras(frames = sampling)) {
+        pulsing(it, startShown = false)
+      }
+
+    val step = trace.steps.single()
+    // The settle stops the animation, so the step settles and is verified.
+    assertThat(step.settled).isNotNull()
+    assertThat(step.unverifiedReason).isNull()
+    // It runs until the cap: 0 -> 100 px and back every 2 x 300 ms, so the frames go right, then
+    // back left. The first frame is taken before "PULSE" is composed.
+    assertThat(step.frames).hasSize(14)
+    val lefts = step.frames.mapNotNull { textLeft(it, "PULSE") }
+    assertThat(lefts.size).isAtLeast(12)
+    val far = lefts.indexOf(lefts.max())
+    assertThat(far).isGreaterThan(0)
+    assertThat(far).isLessThan(lefts.size - 1)
+    for (i in 1..far) assertThat(lefts[i]).isAtLeast(lefts[i - 1])
+    for (i in far + 1 until lefts.size) assertThat(lefts[i]).isAtMost(lefts[i - 1])
+  }
+
+  @Test
+  fun infiniteComposeAnimationGivesTheSameFramesOnARerun() {
+    val sampling = FrameSampling(intervalMs = 48, max = 8)
+    val run = {
+      harness.run("pulse", listOf(SHOW), extras = CaptureExtras(frames = sampling)) {
+        pulsing(it, startShown = true)
+      }
+    }
+    val first = run()
+    val second = run()
+
+    // On the opening screen too, from its launch. The settle of the opening stops it, and it
+    // stays where it stopped: "Show" composes nothing new, so the step has no motion.
+    assertThat(first.initialFrames).hasSize(8)
+    assertThat(first.steps.single().frames).isEmpty()
+    for (motion in FrameDiff.diff(listOf(first), listOf(second))) {
+      assertThat(motion.firstDifference).isNull()
+    }
+    val firstSettled =
+      checkNotNull(first.steps.single().settled) { "First step has no settled screen" }
+    val secondSettled =
+      checkNotNull(second.steps.single().settled) { "Second step has no settled screen" }
+    val settled = Diff.diff(firstSettled, secondSettled)
+    assertThat(settled.verdict).isEqualTo(Verdict.MATCHED)
+  }
+
+  @Test
+  fun infiniteComposeAnimationStaysStoppedWhenTurnedOff() {
+    val sampling = FrameSampling(intervalMs = 48, max = 8, infiniteAnimations = false)
+    val trace =
+      harness.run("pulse", listOf(SHOW), extras = CaptureExtras(frames = sampling)) {
+        pulsing(it, startShown = false)
+      }
+
+    // The test rule stops it before its first frame: "PULSE" appears at once and does not move.
+    val step = trace.steps.single()
+    assertThat(step.settled).isNotNull()
+    assertThat(step.frames).isEmpty()
+  }
+
+  private fun capture(build: (ComponentActivity) -> TraceScenario): TraceCapture =
+    harness.run("show", listOf(SHOW), extras = CaptureExtras(frames = FrameSampling())) {
+      build(it)
+    }
+
+  private fun panelLeft(frame: FrameCapture): Int? = textLeft(frame.capture.state.aspects, PANEL)
+
+  private fun textLeft(frame: FrameCapture, text: String): Int? =
+    textLeft(frame.capture.state.aspects, text)
+
+  private fun textLeft(aspects: List<Aspect>, text: String): Int? =
+    aspects
+      .filterIsInstance<TextAspect>()
+      .firstOrNull { it.text == text }
+      ?.bounds
+      ?.left
+      ?.roundToInt()
+
+  /** "Show" slides "PANEL" in from [fraction] of its width, fading it in, over 300 ms. */
+  private fun slidingPanel(activity: ComponentActivity, fraction: Float): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var shown by remember { mutableStateOf(false) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { shown = true })
+          AnimatedVisibility(
+            visible = shown,
+            enter =
+              slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { width ->
+                (width * fraction).roundToInt()
+              } + fadeIn(tween(DURATION_MS, easing = LinearEasing)),
+          ) {
+            Text(PANEL)
+          }
+        }
+      }
+    )
+
+  /** "ENTERING" slides in from the right as the screen opens, over 300 ms; "Show" does nothing. */
+  private fun enteringPanel(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val state = remember { MutableTransitionState(false).apply { targetState = true } }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable {})
+          AnimatedVisibility(
+            visibleState = state,
+            enter = slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { it },
+          ) {
+            Text("ENTERING")
+          }
+        }
+      }
+    )
+
+  /** "BOX" follows a horizontal drag. */
+  private fun draggableBox(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var x by remember { mutableStateOf(0f) }
+        Text(
+          "BOX",
+          Modifier.offset { IntOffset(x.roundToInt(), 0) }
+            .draggable(rememberDraggableState { x += it }, Orientation.Horizontal),
+        )
+      }
+    )
+
+  /** "Show" moves "MOVING" 100 px right with a `ValueAnimator` over 300 ms. */
+  private fun animatedView(activity: ComponentActivity): TraceScenario {
+    val moving = TextView(activity).apply { text = MOVING }
+    val show =
+      TextView(activity).apply {
+        text = SHOW_TEXT
+        setOnClickListener {
+          ValueAnimator.ofFloat(0f, 100f).apply {
+            duration = DURATION_MS.toLong()
+            addUpdateListener { moving.translationX = it.animatedValue as Float }
+            start()
+          }
+        }
+      }
+    val column =
+      LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(AndroidColor.WHITE)
+        addView(show, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(moving, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+      }
+    val frame = FrameLayout(activity)
+    frame.addView(column, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP))
+    return TraceScenario(harness.mountView(activity, frame))
+  }
+
+  /** "Show" shows a text at once, with no animation. */
+  private fun instantScreen(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var shown by remember { mutableStateOf(false) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { shown = true })
+          if (shown) Text(SHOWN)
+        }
+      }
+    )
+
+  /** "Show" changes nothing on the screen. */
+  private fun staticScreen(activity: ComponentActivity): TraceScenario =
+    TraceScenario(harness.mountCompose(activity) { Text(SHOW_TEXT, Modifier.clickable {}) })
+
+  /**
+   * "PULSE" moves 100 px right and back with an infinite Compose transition, 300 ms each way. It is
+   * on the screen from the launch with [startShown]; else "Show" shows it.
+   */
+  private fun pulsing(activity: ComponentActivity, startShown: Boolean): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var shown by remember { mutableStateOf(startShown) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { shown = true })
+          if (shown) {
+            val transition = rememberInfiniteTransition(label = "pulse")
+            val x by
+              transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 100f,
+                animationSpec =
+                  infiniteRepeatable(tween(DURATION_MS, easing = LinearEasing), RepeatMode.Reverse),
+                label = "x",
+              )
+            Text("PULSE", Modifier.offset { IntOffset(x.roundToInt(), 0) })
+          }
+        }
+      }
+    )
+
+  /** "Show" starts a View animation that never ends: "SPINNER" moves back and forth. */
+  private fun endless(activity: ComponentActivity): TraceScenario {
+    var animator: ValueAnimator? = null
+    val spinner = TextView(activity).apply { text = "SPINNER" }
+    val show =
+      TextView(activity).apply {
+        text = SHOW_TEXT
+        setOnClickListener {
+          animator?.cancel()
+          animator =
+            ValueAnimator.ofFloat(0f, 100f).apply {
+              duration = DURATION_MS.toLong()
+              repeatCount = ValueAnimator.INFINITE
+              repeatMode = ValueAnimator.REVERSE
+              addUpdateListener { spinner.translationX = it.animatedValue as Float }
+              start()
+            }
+        }
+      }
+    val column =
+      LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(AndroidColor.WHITE)
+        addView(show, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(spinner, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+      }
+    return TraceScenario(harness.mountView(activity, column), close = { animator?.cancel() })
+  }
+
+  private companion object {
+    const val DURATION_MS = 300
+    /** The text of the control that starts the motion of each screen. */
+    const val SHOW_TEXT = "Show"
+    /** The text that slides in, and the one that a View animator moves. */
+    const val PANEL = "PANEL"
+    const val MOVING = "MOVING"
+    /** The text that "Show" shows at once. */
+    const val SHOWN = "SHOWN"
+    /** How far out of place the panel starts, as a fraction of its width. */
+    const val SLIDE_FRACTION = 0.75f
+    val SHOW = UiAction.Click(UiTarget(text = SHOW_TEXT))
+  }
+}

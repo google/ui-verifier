@@ -1,0 +1,82 @@
+# Capture backends: Robolectric and devices
+
+How the oracle could capture on an emulator or a device as well as under
+Robolectric, chosen by configuration. Nothing on this page is implemented; it
+records the agreed design.
+
+Status: proposal (2026-10-26). Motivation: some behavior differs under
+Robolectric from a device (RenderThread animations, the window manager, the
+IME, focus on API 34 in the Bazel build; [limitation.md](limitation.md),
+[TODO.md](TODO.md)). A second backend would let a team check, on demand, that a
+Robolectric result holds on a device, and would measure where the two differ.
+
+## Recommendation
+
+Keep Robolectric as the default backend and add a device backend as an
+opt-in second mode, not a replacement:
+
+*   **Robolectric (default):** presubmit and every agent loop. Deterministic
+    (virtual clock; a rerun gives zero findings), fast (about a minute per
+    screen with three profiles), no device.
+*   **Device (opt-in):** periodic or pre-release runs of the same seams on an
+    emulator, to find where a Robolectric capture differs from a device. Its
+    findings are a fidelity report first; they decide only after the
+    differences between the backends are measured.
+
+The determinism that the virtual clock gives is the oracle's main advantage
+over screenshot and instrumentation tests; a device backend gives it up. The
+device backend is therefore for fidelity, not for gating every change.
+
+## What depends on Robolectric today
+
+Only four source files import `org.robolectric` directly (`VerifierCapture`,
+`VerifierSeam`, `GlideIdling`, `TouchModeShadowViewRootImpl`), out of all
+production sources. The capture of Views and Compose semantics, the diff, trace
+synthesis, and the reports use Android APIs only. The clock is already injected
+(`TraceClock`: `advance`, `idleAtCurrentTime`, `drivesComposeTimers`,
+`deliverWindowFocus`).
+
+The implicit dependencies are larger than the imports:
+
+| Concern | Robolectric backend | Device backend |
+| :-- | :-- | :-- |
+| Clock | Virtual: `ShadowLooper.idleFor` with the compose rule's `mainClock`; `ShadowChoreographer` paused ([capture_timing.md](capture_timing.md)) | Real time; animator duration scale 0, Espresso idling resources, Compose `mainClock` only for Compose content |
+| Settle | Draws every window each frame until nothing changes (`ScreenSettle`) | `waitForIdle` plus a stable-screenshot check through `UiAutomation` |
+| Touch | `MotionEvent`s dispatched to the window that a device would pick ([touch_dispatch.md](touch_dispatch.md)) | `UiAutomation.injectInputEvent` with the same event streams |
+| Windows, focus | `ShadowWindowManager`, `ShadowViewRootImpl` (window focus delivered by the clock) | The real window manager |
+| Side effects | `ShadowApplication` started intents, `ShadowToast`, results | Espresso-Intents (`intending`/`intended`), toast and result hooks |
+| Display profiles | `RuntimeEnvironment.setQualifiers` and font scale | One emulator configuration (AVD or `wm size`/`density`/font scale) per profile |
+| Network | `RefusingProxy` | Emulator network policy or a test proxy |
+| Images | Robolectric native graphics bitmaps | Real rendering; fingerprints compared only within a backend |
+
+## Structure
+
+1.  **Extract a `CaptureBackend` interface** without changing behavior: clock
+    and settle, touch injection, window enumeration and focus, side-effect
+    source, profile setup, and network policy. The Robolectric implementation
+    is today's code moved behind it. All unit tests stay green.
+2.  **Instrumentation backend prototype** in an androidTest source set and an
+    `android_instrumentation_test` target, running the same `VerifierSeam`.
+    Seams that call Robolectric shadows directly (for example
+    `ShadowContentResolver.registerInputStreamSupplier`) need a backend-neutral
+    seed hook or a device-side equivalent.
+3.  **Configuration:** `ui_verification.backend=robolectric|device` (default
+    `robolectric`); the capture files record the backend, and the diff refuses
+    to compare captures of different backends unless asked to
+    (`--cross-backend`, report-only).
+4.  **Fidelity measurement:** run the same seams on both backends for the
+    benchmark tasks and the demo screens, and classify every
+    difference (Robolectric gap, device nondeterminism, oracle bug). Publish
+    the table in [limitation.md](limitation.md).
+
+## Costs and risks
+
+*   Capture time grows by several times (emulator boot, real-time waits).
+*   Device runs are not deterministic: timed transients, held screens, and frame
+    sampling ([regression_motion.md](regression_motion.md)) cannot decide there.
+*   Image fingerprints differ between backends; they are compared only within
+    one backend.
+
+## TODO entries
+
+Tracked in [TODO.md](TODO.md), "When the oracle is used beyond migrations".

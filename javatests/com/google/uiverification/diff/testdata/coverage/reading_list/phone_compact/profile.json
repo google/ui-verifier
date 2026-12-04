@@ -1,0 +1,9 @@
+{
+ "name": "phone_compact",
+ "screenWidthDp": 360,
+ "screenHeightDp": 640,
+ "densityQualifier": "xhdpi",
+ "fontScale": 1.0,
+ "layoutDirection": "LTR",
+ "night": false
+}
