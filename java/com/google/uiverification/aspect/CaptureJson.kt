@@ -305,6 +305,8 @@ object CaptureJson {
     put("collection", node.collection)
     put("collectionItem", node.collectionItem)
     put("origin", node.origin?.name)
+    // Written only when set, so that captures that recomputed no layer are as before.
+    if (node.layerRecomputed) put("layerRecomputed", true)
   }
 
   private fun nodeFromJson(o: JsonObject) =
@@ -315,6 +317,7 @@ object CaptureJson {
       collection = o.boolean("collection"),
       collectionItem = o.boolean("collectionItem"),
       origin = o.stringOrNull("origin")?.let(::originFromJson),
+      layerRecomputed = o.booleanOrNull("layerRecomputed") ?: false,
     )
 
   private fun originFromJson(name: String): NodeOrigin =

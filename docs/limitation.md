@@ -347,6 +347,12 @@ The alpha alone does not tell whether the layer cuts, so the visibility stays
 unverified as described above on every Compose version: the capture does not
 assume `CompositingStrategy.Auto` for a layer whose strategy it cannot read.
 
+In a Compose-to-Compose comparison only, the capture runs the block of
+`Modifier.graphicsLayer { ... }` again and decides the layer from what the
+block sets, marking the nodes it cuts as recomputed (see
+[Visibility capture: Implementation and spec][recomputed-layers]). The other
+kinds of layers above stay unknown there too.
+
 Not covered at all: a `GraphicsLayer` that a modifier records and draws itself
 (`drawWithContent { layer.record { drawContent() }; drawLayer(layer) }`). It is
 not a layer of the layout tree, so the traversal does not see it, and a cut by
@@ -1389,6 +1395,7 @@ after the cut are not compared on that profile
 [layer-workaround]: visibility_capture.md#why-layer-detection-is-a-workaround
 [offscreen-layers-compose]: visibility_capture.md#experiment-offscreen-layers-in-compose
 [opacity]: text_capture.md#opacity
+[recomputed-layers]: visibility_capture.md#implementation-and-spec
 [overview.md P2]: ../overview.md#design-principles
 [overview.md P6]: ../overview.md#design-principles
 [overview.md P7]: ../overview.md#design-principles

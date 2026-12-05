@@ -49,7 +49,10 @@ import com.google.uiverification.capture.view.ViewNode
  * offscreen layers ([LayoutNodeBridge.layerClips]). Whether a layer is offscreen is known only for
  * layers set by `Modifier.graphicsLayer` and the modifiers built on it. For other layers, such as
  * those a parent layout places its children with, a descendant whose visible part depends on that
- * layer is reported uncut and marked [ComposeNode.visibilityUnverified].
+ * layer is reported uncut and marked [ComposeNode.visibilityUnverified]. With
+ * `recomputeLayerBlocks`, for a Compose-to-Compose comparison, a layer configured by the block form
+ * `Modifier.graphicsLayer { ... }` is decided by running its block again, and a descendant whose
+ * visible part depends on such a layer is marked [ComposeNode.layerRecomputed].
  *
  * **Clipping.** Compose does not clip children to their parent by default. A node clips its
  * children only when asked to, for example with `Modifier.clipToBounds` or by a scrolling container
@@ -89,10 +92,14 @@ object ComposeTraversal {
    *
    * @param descendInto whether to visit the children of a node, visible or not; a node whose
    *   subtree is declared not to be captured is left out with its descendants.
+   * @param recomputeLayerBlocks whether to decide the layers of the block form
+   *   `Modifier.graphicsLayer { ... }` by running their block again
+   *   ([LayoutNodeBridge.layerClips]); for a Compose-to-Compose comparison only.
    */
   fun visibleNodes(
     host: ViewNode,
     descendInto: (LayoutInfo) -> Boolean = { true },
+    recomputeLayerBlocks: Boolean = false,
   ): List<ComposeNode> {
     val root = LayoutNodeBridge.root(host.view) ?: return emptyList()
     val nodes = mutableListOf<ComposeNode>()
@@ -101,14 +108,23 @@ object ComposeTraversal {
       "${host.id.value}/$COMPOSE_ROOT_PATH",
       host.id,
       host,
-      layerClip = null,
-      unknownLayerClip = null,
+      Clips(layer = null, read = null, unknown = null),
       parentOpacity = host.opacity,
       descendInto,
+      recomputeLayerBlocks,
       nodes,
     )
     return nodes
   }
+
+  /**
+   * The clips of the offscreen layers around a node.
+   *
+   * @property layer the intersection of every layer found to draw offscreen, read or recomputed.
+   * @property read the same without the layers decided by running their block again.
+   * @property unknown the intersection of the layers whose offscreen buffer is unknown.
+   */
+  private class Clips(val layer: PxRect?, val read: PxRect?, val unknown: PxRect?)
 
   // Layer clips and alphas are read by a workaround; see LayoutNodeBridge.layerClips.
   @OptIn(ComposeInternalsWorkaround::class)
@@ -117,10 +133,10 @@ object ComposeTraversal {
     path: String,
     parentId: NodeId,
     host: ViewNode,
-    layerClip: PxRect?,
-    unknownLayerClip: PxRect?,
+    clips: Clips,
     parentOpacity: Float?,
     descendInto: (LayoutInfo) -> Boolean,
+    recomputeLayerBlocks: Boolean,
     out: MutableList<ComposeNode>,
   ) {
     if (!node.isAttached || !node.isPlaced) return
@@ -135,26 +151,46 @@ object ComposeTraversal {
     if (opacity != null && opacity <= 0f) return
 
     val id = NodeId(path)
-    val visible = visibleBounds(node, host.visibleBounds, layerClip)
+    val visible = visibleBounds(node, host.visibleBounds, clips.layer)
     val unverified =
-      if (visible != null && unknownLayerClip != null) {
-        val cut = visibleBounds(node, host.visibleBounds, clipTo(layerClip, unknownLayerClip))
+      if (visible != null && clips.unknown != null) {
+        val cut = visibleBounds(node, host.visibleBounds, clipTo(clips.layer, clips.unknown))
         if (cut != visible) UNKNOWN_LAYER else null
       } else {
         null
       }
+    // Whether a layer decided by running its block again cut the node.
+    val recomputed =
+      visible != null &&
+        clips.layer != clips.read &&
+        visibleBounds(node, host.visibleBounds, clips.read) != visible
     val emittedId =
       if (visible != null) {
-        out.add(ComposeNode(id, parentId, node, windowBounds(node), visible, unverified, opacity))
+        out.add(
+          ComposeNode(
+            id,
+            parentId,
+            node,
+            windowBounds(node),
+            visible,
+            unverified,
+            opacity,
+            recomputed,
+          )
+        )
         id
       } else {
         parentId
       }
 
     if (!descendInto(node)) return
-    val layers = LayoutNodeBridge.layerClips(node)
-    val childLayerClip = clipTo(layerClip, layers?.offscreen)
-    val childUnknownLayerClip = clipTo(unknownLayerClip, layers?.unknown)
+    val layers = LayoutNodeBridge.layerClips(node, recomputeLayerBlocks)
+    val childClips =
+      Clips(
+        layer = clipTo(clipTo(clips.layer, layers?.offscreen), layers?.recomputed),
+        read = clipTo(clips.read, layers?.offscreen),
+        unknown = clipTo(clips.unknown, layers?.unknown),
+      )
 
     for ((index, child) in LayoutNodeBridge.children(node).withIndex()) {
       visit(
@@ -162,10 +198,10 @@ object ComposeTraversal {
         "$path/$index",
         emittedId,
         host,
-        childLayerClip,
-        childUnknownLayerClip,
+        childClips,
         opacity,
         descendInto,
+        recomputeLayerBlocks,
         out,
       )
     }

@@ -242,6 +242,26 @@ class CaptureJsonTest {
     }
   }
 
+  /** A node cut by a recomputed layer is marked; an unmarked node writes nothing new. */
+  @Test
+  fun layerRecomputedIsWrittenOnlyWhenSet() {
+    val marked =
+      CaptureNode(
+        NodeId("0/c/0"),
+        NodeId("0"),
+        rect,
+        origin = NodeOrigin.COMPOSE,
+        layerRecomputed = true,
+      )
+    val result = CaptureResult(DENSITY, CONDITIONS, emptyList(), listOf(nodes.first(), marked))
+    val json = CaptureJson.write(result)
+
+    assertThat(json).contains(""""layerRecomputed":true""")
+    assertThat(CaptureJson.read(json)).isEqualTo(result)
+    assertThat(CaptureJson.write(CaptureResult(DENSITY, CONDITIONS, emptyList(), nodes)))
+      .doesNotContain("layerRecomputed")
+  }
+
   @Test
   fun nodeOriginIsWrittenByNameAndUnknownOnesAreRejected() {
     val json = CaptureJson.write(CaptureResult(DENSITY, CONDITIONS, emptyList(), nodes))

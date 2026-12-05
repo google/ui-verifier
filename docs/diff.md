@@ -1061,6 +1061,10 @@ report-only only because the reference of a migration is a View screen decide:
 Their findings are then findings of the screen (`DiffReport.findings` and
 `probedFindings`), with the declared exclusions honored as for any finding
 that decides, and `DiffReport.affordances` and `descriptions` are empty. The
+capture also decides the layers of the block form `Modifier.graphicsLayer {
+... }` by running their block again, so that content cut by such a layer is
+compared rather than unverified (see
+[Visibility capture](visibility_capture.md#implementation-and-spec)). The
 steps, held screens, and frames of a trace carry the assertion too, so the
 same holds for them; whether held screens and frames decide is still set by
 `held` and `frames` ([Regression mode](regression_motion.md)).
