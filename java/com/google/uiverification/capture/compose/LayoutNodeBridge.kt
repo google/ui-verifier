@@ -63,8 +63,9 @@ class ComposeBridgeLinkageException(cause: LinkageError) :
  * Everything else in the capture code goes through this object, so the internal surface stays
  * small: [root], [children], [semanticsConfiguration], [isTransparent], [layerAlpha], [layerClips],
  * [ownClips], [painter], and [drawNodes] are internal to Compose, and [interopView] is a public API
- * marked for use inside Compose UI only. See `docs/compose_internals_bridge.md` for the experiments
- * and trade-offs behind this boundary.
+ * marked for use inside Compose UI only. The internal members that only some Compose versions have
+ * are in [LayoutNodeBridgeCompat], of which a build compiles the source for its Compose version.
+ * See `docs/compose_internals_bridge.md` for the experiments and trade-offs behind this boundary.
  */
 object LayoutNodeBridge {
 
@@ -135,8 +136,11 @@ object LayoutNodeBridge {
    * semantics, but its result can differ from what the layer was last given (a block that reads a
    * value other than snapshot state), and nothing tells whether it does: the alpha the layer was
    * last given, which the bridge compared with the block's before, is private in Compose 1.11 and
-   * 1.12 (`NodeCoordinator.lastLayerAlpha`; the internal `NodeCoordinator.alpha` exists only from
-   * Compose 1.13), and the bridge uses only members that every supported version has.
+   * 1.12 (`NodeCoordinator.lastLayerAlpha`). Compose 1.13 added the internal
+   * `NodeCoordinator.alpha`, which [layerAlpha] reads there, but it gives only the alpha: whether
+   * the layer draws offscreen also depends on its compositing strategy, blend mode, color filter,
+   * and render effect, which stay private, so such a layer stays in [LayerClips.unknown] on every
+   * Compose version.
    *
    * **Why this is a workaround.** Compose has no API, public or internal, that returns the
    * compositing settings of a node's layer: the layer object that holds them
@@ -202,19 +206,25 @@ object LayoutNodeBridge {
    * Returns the product of the alphas of the graphics layers on [node], or `null` if the alpha of
    * one of them cannot be read. 1 when the node has no layer.
    *
-   * The layers are found as in [layerClips], and the alpha of each is read the same way, from the
-   * inspectable values of the `Modifier.graphicsLayer(...)` with parameters that configured it
-   * (`Modifier.alpha` is built on it). The alpha of any other layer, one placed by a parent layout
-   * or configured by the block form `Modifier.graphicsLayer { ... }`, cannot be read, for the
-   * reasons given there, and the result is then `null`: an opacity that may be wrong is not
-   * reported. One exception: the root of a composition places each of its children with a layer
-   * that it gives no values, so of alpha 1 (`RootMeasurePolicy`, which every Compose owner, a
-   * `ComposeView`, a dialog, or a popup, measures its root with); without it, every text of a
-   * screen would lose its opacity.
+   * On Compose 1.13 and later, the alpha of every layer is read from Compose's internal
+   * `NodeCoordinator.alpha` ([LayoutNodeBridgeCompat.layerAlpha]), the alpha the layer was last
+   * given, so it covers the block form `Modifier.graphicsLayer { ... }` and the layers a parent
+   * places its children with (`placeWithLayer`, as a lazy list does for its items) too.
    *
-   * Workaround: relies on both points under "Why this is a workaround" in [layerClips], and on
-   * `RootMeasurePolicy` placing the root's children with a layer of default values;
-   * `TextOpacityCaptureTest` checks the opacities against pixels.
+   * Before Compose 1.13, that member does not exist, and the alpha the layer was last given is
+   * private. The layers are then found as in [layerClips], and the alpha of each is read the same
+   * way, from the inspectable values of the `Modifier.graphicsLayer(...)` with parameters that
+   * configured it (`Modifier.alpha` is built on it). The alpha of any other layer, one placed by a
+   * parent layout or configured by the block form, cannot be read, for the reasons given there, and
+   * the result is then `null`: an opacity that may be wrong is not reported. One exception: the
+   * root of a composition places each of its children with a layer that it gives no values, so of
+   * alpha 1 (`RootMeasurePolicy`, which every Compose owner, a `ComposeView`, a dialog, or a popup,
+   * measures its root with); without it, every text of a screen would lose its opacity.
+   *
+   * Workaround: on Compose 1.13 and later, relies on `NodeCoordinator.alpha` being the alpha the
+   * layer draws with. Before, relies on both points under "Why this is a workaround" in
+   * [layerClips], and on `RootMeasurePolicy` placing the root's children with a layer of default
+   * values. `TextOpacityCaptureTest` checks the opacities against pixels.
    */
   @ComposeInternalsWorkaround
   fun layerAlpha(node: LayoutInfo): Float? = bridgeCall {
@@ -225,17 +235,20 @@ object LayoutNodeBridge {
     var coordinator: androidx.compose.ui.node.NodeCoordinator? = layoutNode.outerCoordinator
     while (coordinator != null) {
       if (coordinator.layer != null) {
-        if (coordinator === layoutNode.outerCoordinator) {
+        val read = LayoutNodeBridgeCompat.layerAlpha(coordinator)
+        when {
+          read != null -> product *= read
           // A layer the parent placed the node with. Only the root's is known: see above.
-          if (!placedByRoot(layoutNode)) return null
-        } else {
-          val placer =
-            coordinator.wrappedBy as? androidx.compose.ui.node.LayoutModifierNodeCoordinator
-              ?: return null
-          if (modifierInfo == null) {
-            modifierInfo = layoutNode.getModifierInfo()
+          coordinator === layoutNode.outerCoordinator -> if (!placedByRoot(layoutNode)) return null
+          else -> {
+            val placer =
+              coordinator.wrappedBy as? androidx.compose.ui.node.LayoutModifierNodeCoordinator
+                ?: return null
+            if (modifierInfo == null) {
+              modifierInfo = layoutNode.getModifierInfo()
+            }
+            product *= elementAlpha(ownerElement(modifierInfo, placer)) ?: return null
           }
-          product *= elementAlpha(ownerElement(modifierInfo, placer)) ?: return null
         }
       }
       if (coordinator === inner) break
@@ -243,6 +256,14 @@ object LayoutNodeBridge {
     }
     product
   }
+
+  /**
+   * Whether [layerAlpha] reads the alpha of every layer, including the block form of
+   * `Modifier.graphicsLayer` and the layers a parent places its children with: on Compose 1.13 and
+   * later ([LayoutNodeBridgeCompat.layerAlpha]).
+   */
+  val readsEveryLayerAlpha: Boolean
+    get() = LayoutNodeBridgeCompat.READS_EVERY_LAYER_ALPHA
 
   /** Whether the parent of [node] is the root of its composition. */
   private fun placedByRoot(node: androidx.compose.ui.node.LayoutNode): Boolean {

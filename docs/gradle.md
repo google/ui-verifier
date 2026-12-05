@@ -80,11 +80,31 @@ module's name. Compose 1.13.0-beta01 changed that name (for example
 against Compose 1.11 runs on Compose 1.11 and 1.12, and fails with
 `NoSuchMethodError` on Compose 1.13.
 
-The source itself supports Compose 1.11 to tip of tree: it uses only
-members that every supported version has. When apps move to a Compose
-version that the published build does not run on, the minimum is raised to
-that version and the oracle is built again; there is one build at a time,
-not one per Compose line.
+The source itself supports Compose 1.11 to tip of tree: it uses only members
+that every supported version has, except those described below. When apps move
+to a Compose version that the published build does not run on, the minimum is
+raised to that version and the oracle is built again; there is one build at a
+time, not one per Compose line.
+
+### Members that only newer Compose versions have
+
+`LayoutNodeBridgeCompat` holds the calls to internal members of Compose UI that
+only some supported versions have, and has one source per range of versions:
+
+| Source | Compose versions | What it reads |
+| :-- | :-- | :-- |
+| `capture/compose/LayoutNodeBridgeCompat.kt` | 1.13 and later | the alpha of every graphics layer (`NodeCoordinator.alpha`) |
+| `capture/compose/before_compose_1_13/LayoutNodeBridgeCompat.kt` | 1.11 and 1.12 | nothing; the alpha is read from the modifiers that configured a layer where it can be |
+
+Both declare the same object, and a build compiles exactly one of them: the
+Gradle build of `capture` picks it from the `compose` version of
+`gradle/libs.versions.toml`, and a Bazel build lists the source for the Compose
+version it builds against. The gate is at build time, not at run time: a
+build runs only on the Compose versions it is binary compatible with anyway
+(see above), and a member that the Compose version the build is compiled
+against does not have cannot be called without reflection. The tests that
+depend on the difference check what `LayoutNodeBridge.readsEveryLayerAlpha`
+says for the build.
 
 ### Aligning an app's versions
 

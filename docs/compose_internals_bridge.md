@@ -299,9 +299,13 @@ The oracle enforces two strict guardrails around Compose internals:
 1.  **Zero `java.lang.reflect` in `capture` (enforced by
     `ReflectionAllowlistTest`).** All access to Compose `internal` members is
     confined to a single file, `LayoutNodeBridge.kt`, using
-    `@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")`. Because these
-    are normal Kotlin calls rather than string lookups, the Kotlin compiler
-    type-checks every call at build time.
+    `@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")`, and to
+    `LayoutNodeBridgeCompat.kt`, which holds the internal members that only
+    some Compose versions have and of which a build compiles the source for
+    its Compose version
+    ([Gradle build](gradle.md#members-that-only-newer-compose-versions-have)).
+    Because these are normal Kotlin calls rather than string lookups, the
+    Kotlin compiler type-checks every call at build time.
     *   If a prebuilt JAR of the oracle is later run against a binary-incompatible
         Compose runtime, the JVM throws `LinkageError`. `LayoutNodeBridge`
         catches it and `ScreenCapture` emits an explicit `UnverifiedAspect` on
@@ -336,7 +340,7 @@ The oracle enforces two strict guardrails around Compose internals:
 | `semanticsConfiguration(LayoutInfo)` | `(node as LayoutNode).semanticsConfiguration` | Read unmerged node semantics (`GetTextLayoutResult`, `EditableText`, `VerifierSkip`) in `O(1)` even inside `clearAndSetSemantics` subtrees | `LayoutNodeBridgeTest`, `ComposeTextCaptureTest` |
 | `isTransparent(LayoutInfo)` | `layoutNode.innerCoordinator.isTransparent()` | Skip subtrees drawn with `alpha = 0f` | `ComposeTraversalTest` |
 | `drawNodes(LayoutInfo)` | `layoutNode.nodes`, `Nodes.Draw`, `Nodes.Layout` | Distinguish `Draw + Layout` image nodes from draw-only backgrounds, borders, `Canvas`, and M3 toggles | `ComposeImageCaptureTest` |
-| `layerClips(LayoutInfo)` & `layerAlpha(LayoutInfo)` | `NodeCoordinator` chain + `graphicsLayerElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`) | Clip descendants to ancestor offscreen layers and read node `opacity` | `ComposeTraversalLayerPixelTest`, `TextOpacityCaptureTest` |
+| `layerClips(LayoutInfo)` & `layerAlpha(LayoutInfo)` | `NodeCoordinator` chain + `graphicsLayerElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`); on Compose 1.13 and later, `layerAlpha` reads `NodeCoordinator.alpha` (`LayoutNodeBridgeCompat`) | Clip descendants to ancestor offscreen layers and read node `opacity` | `ComposeTraversalLayerPixelTest`, `TextOpacityCaptureTest` |
 | `ownClips(LayoutInfo, DrawNode)` | `LayoutInfo.getModifierInfo()` + `graphicsLayerElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`) | Mask isolated image drawings by `Modifier.clip(shape)` | `ComposeImageClipTest` |
 | `painter(LayoutInfo, LayoutCoordinates)` | `LayoutInfo.getModifierInfo()` + `painterElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`) | Read `Painter.intrinsicSize` for `ImageCandidates` without inspecting custom modifiers | `LayoutNodeBridgeTest`, `ImageCandidatesTest` |
 | `interopView(LayoutInfo)` | `InteroperableComposeUiNode.getInteropView()` (`@InternalComposeUiApi`) | Traverse `AndroidView` subtrees embedded inside Compose | `LayoutNodeBridgeTest`, `NodeOriginTest` |
@@ -344,13 +348,16 @@ The oracle enforces two strict guardrails around Compose internals:
 ## Remaining trade-offs
 
 1.  **Lambda `Modifier.graphicsLayer { ... }` and `placeWithLayer` (`LazyColumn`
-    items).** Neither exposes its evaluated `alpha`, `clip`, or
-    `compositingStrategy` without private-field reflection or re-running user
-    lambdas (which could have side effects or read changing state). As a result:
+    items).** Neither exposes its evaluated `clip` or `compositingStrategy`
+    without private-field reflection or re-running user lambdas (which could
+    have side effects or read changing state); the evaluated `alpha` is
+    reachable only from Compose 1.13, as the internal `NodeCoordinator.alpha`.
+    As a result:
     *   `Image(Modifier.graphicsLayer { clip = true; shape = CircleShape })` is
         not masked by its block clip ([Limitations][block-layer-image]).
-    *   `LazyColumn` and `LazyRow` item contents are verified normally, with
-        only their node-level `opacity` style check marked `UNOBSERVABLE`.
+    *   `LazyColumn` and `LazyRow` item contents are verified normally. On
+        Compose 1.13 and later their node-level `opacity` is read too; before,
+        only that style check is marked `UNOBSERVABLE`.
     *   Descendants that visually overflow outside an unknown layer's bounds are
         reported `UNVERIFIED` rather than guessed.
 2.  **Custom modifiers that both measure and draw.** A custom modifier node that

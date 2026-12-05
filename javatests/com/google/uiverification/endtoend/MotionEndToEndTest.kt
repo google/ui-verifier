@@ -61,6 +61,7 @@ import com.google.uiverification.aspect.UiTarget
 import com.google.uiverification.capture.CaptureExtras
 import com.google.uiverification.capture.FrameSampling
 import com.google.uiverification.capture.TraceScenario
+import com.google.uiverification.capture.compose.LayoutNodeBridge
 import com.google.uiverification.diff.Diff
 import com.google.uiverification.diff.FrameDiff
 import com.google.uiverification.diff.Verdict
@@ -122,6 +123,25 @@ class MotionEndToEndTest {
     assertThat(lefts.last()).isAtLeast(panelLeft)
     // The last frame kept still moves: the frames that show the settled screen are dropped.
     assertThat(frames.last().capture.state).isNotEqualTo(settled.state)
+  }
+
+  /**
+   * A fade alone, through the block-form layer of `AnimatedVisibility`, is seen in the opacity of
+   * the faded text on Compose 1.13 and later; before, the text has no opacity in any frame
+   * (docs/limitation.md, "Fades through a graphics layer").
+   */
+  @Test
+  fun composeFadeIsSeenInTheOpacityFromCompose113() {
+    val step = capture { fadingPanel(it) }.steps.single()
+
+    val opacities = step.frames.mapNotNull { panelOpacity(it) }
+    if (LayoutNodeBridge.readsEveryLayerAlpha) {
+      assertThat(opacities.size).isAtLeast(3)
+      for (i in 1 until opacities.size) assertThat(opacities[i]).isAtLeast(opacities[i - 1])
+      assertThat(opacities.first()).isLessThan(opacities.last())
+    } else {
+      assertThat(opacities).isEmpty()
+    }
   }
 
   @Test
@@ -324,6 +344,29 @@ class MotionEndToEndTest {
               slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { width ->
                 (width * fraction).roundToInt()
               } + fadeIn(tween(DURATION_MS, easing = LinearEasing)),
+          ) {
+            Text(PANEL)
+          }
+        }
+      }
+    )
+
+  private fun panelOpacity(frame: FrameCapture): Float? =
+    frame.capture.state.aspects
+      .filterIsInstance<TextAspect>()
+      .firstOrNull { it.text == PANEL }
+      ?.opacity
+
+  /** "Show" fades "PANEL" in over 300 ms, without moving it. */
+  private fun fadingPanel(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var shown by remember { mutableStateOf(false) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { shown = true })
+          AnimatedVisibility(
+            visible = shown,
+            enter = fadeIn(tween(DURATION_MS, easing = LinearEasing)),
           ) {
             Text(PANEL)
           }
