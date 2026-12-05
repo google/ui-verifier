@@ -49,7 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.UnverifiedAspect
+import com.google.uiverification.capture.CaptureExtras
+import com.google.uiverification.capture.ScreenCapture
 import com.google.uiverification.capture.view.ViewNode
 import com.google.uiverification.capture.view.ViewTraversal
 import kotlin.math.roundToInt
@@ -406,6 +409,98 @@ class ComposeTraversalLayerPixelTest {
     assertThat(scene.childVisibilityUnverified()).isEqualTo(ComposeTraversal.UNKNOWN_LAYER)
   }
 
+  // In a Compose-to-Compose comparison, the block of `Modifier.graphicsLayer { ... }` runs again
+  // and decides the layer by the rule of the parameter form; the pixels are the same as above.
+
+  @Test
+  fun lambdaAlphaCutsChildWhenItsBlockRunsAgain() {
+    val scene = overflowingChild(parentModifier = Modifier.graphicsLayer { alpha = 0.5f })
+
+    assertThat(scene.isRed(100, 25)).isFalse()
+    val child = scene.recomputedChild()
+    assertThat(child.visibleBounds.width).isEqualTo(20f)
+    assertThat(child.visibilityUnverified).isNull()
+    assertThat(child.layerRecomputed).isTrue()
+  }
+
+  @Test
+  fun lambdaModulateAlphaDoesNotCutChildWhenItsBlockRunsAgain() {
+    val scene =
+      overflowingChild(
+        parentModifier =
+          Modifier.graphicsLayer {
+            alpha = 0.5f
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+          }
+      )
+
+    assertThat(scene.isRed(100, 25)).isTrue()
+    val child = scene.recomputedChild()
+    assertThat(child.visibleBounds.width).isEqualTo(50f)
+    assertThat(child.visibilityUnverified).isNull()
+    assertThat(child.layerRecomputed).isFalse()
+  }
+
+  @Test
+  fun lambdaOffscreenCutsChildWhenItsBlockRunsAgain() {
+    assertCutWhenTheBlockRunsAgain { compositingStrategy = CompositingStrategy.Offscreen }
+  }
+
+  @Test
+  fun lambdaColorFilterCutsChildWhenItsBlockRunsAgain() {
+    assertCutWhenTheBlockRunsAgain { colorFilter = ColorFilter.colorMatrix(ColorMatrix()) }
+  }
+
+  /** The block runs on a scope of the layer's size, as Compose's own scope is. */
+  @Test
+  fun lambdaReadingItsSizeCutsChildWhenItsBlockRunsAgain() {
+    assertCutWhenTheBlockRunsAgain { alpha = if (size.width == 100f) 0.5f else 1f }
+  }
+
+  private fun assertCutWhenTheBlockRunsAgain(block: GraphicsLayerScope.() -> Unit) {
+    val scene = overflowingChild(parentModifier = Modifier.graphicsLayer(block))
+
+    assertThat(scene.isRed(100, 25)).isFalse()
+    val child = scene.recomputedChild()
+    assertThat(child.visibleBounds.width).isEqualTo(20f)
+    assertThat(child.visibilityUnverified).isNull()
+    assertThat(child.layerRecomputed).isTrue()
+  }
+
+  /**
+   * A capture runs layer blocks again only when it asserts a Compose-to-Compose comparison, and
+   * then marks the node that a recomputed layer cut.
+   */
+  @Test
+  fun onlyAComposeToComposeCaptureRunsBlocksAgainAndMarksTheNode() {
+    overflowingChild(parentModifier = Modifier.graphicsLayer { alpha = 0.5f })
+    val decor = composeRule.activity.window.decorView
+    val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE)
+
+    assertThat(ScreenCapture.capture(decor).nodes.none { it.layerRecomputed }).isTrue()
+    assertThat(ScreenCapture.capture(decor, extras = extras).nodes.count { it.layerRecomputed })
+      .isEqualTo(1)
+  }
+
+  /** A layer that a parent layout places with has no block to run: it stays unknown. */
+  @Test
+  fun layerPlacedByParentLayoutStaysUnverifiedWhenBlocksRunAgain() {
+    val scene = render {
+      Box(Modifier.size(100.dp)) {
+        PlaceWithLayer(Modifier.size(50.dp), { alpha = 0.5f }) {
+          Box(Modifier.size(50.dp)) {
+            Box(Modifier.offset(x = 40.dp, y = 0.dp).size(25.dp).background(Color.Red))
+          }
+        }
+      }
+    }
+
+    val child = scene.recomputedChild()
+    assertThat(child.visibleBounds.width).isEqualTo(50f)
+    assertThat(child.visibilityUnverified).isEqualTo(ComposeTraversal.UNKNOWN_LAYER)
+    assertThat(child.layerRecomputed).isFalse()
+  }
+
   @Test
   fun layerPlacedByParentLayoutIsUnverified() {
     // A layout that places its child with a layer: the layer's settings are in the layout's
@@ -597,8 +692,11 @@ class ComposeTraversalLayerPixelTest {
       return box
     }
 
-    private fun childNode(): ComposeNode =
-      ComposeTraversal.visibleNodes(host).single {
+    /** The child as a Compose-to-Compose capture finds it, running layer blocks again. */
+    fun recomputedChild(): ComposeNode = childNode(recomputeLayerBlocks = true)
+
+    private fun childNode(recomputeLayerBlocks: Boolean = false): ComposeNode =
+      ComposeTraversal.visibleNodes(host, recomputeLayerBlocks = recomputeLayerBlocks).single {
         LayoutNodeBridge.children(it.layoutInfo).isEmpty() &&
           it.layoutInfo.width == 50 &&
           it.layoutInfo.height == 50

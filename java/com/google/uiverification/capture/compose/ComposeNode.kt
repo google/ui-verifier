@@ -38,6 +38,9 @@ import com.google.uiverification.aspect.PxRect
  * @property opacity the opacity the node's content appears with: the opacity of the hosting View
  *   (`ViewNode.opacity`) times the alphas of the graphics layers of the node and of its ancestors,
  *   or `null` if the alpha of one of them cannot be read ([LayoutNodeBridge.layerAlpha]).
+ * @property layerRecomputed whether [visibleBounds] depends on a layer whose offscreen buffer was
+ *   decided by running its block again, as only a Compose-to-Compose comparison does
+ *   ([LayoutNodeBridge.layerClips]).
  */
 class ComposeNode(
   val id: NodeId,
@@ -47,10 +50,12 @@ class ComposeNode(
   val visibleBounds: PxRect,
   val visibilityUnverified: String? = null,
   val opacity: Float? = 1f,
+  val layerRecomputed: Boolean = false,
 ) {
   // Not a data class: layoutInfo is the live, mutable Compose node, so value equality, hashing,
   // and copy() would not describe a snapshot. toString leaves it out for the same reason.
   override fun toString(): String =
     "ComposeNode(id=${id.value}, parentId=${parentId.value}, bounds=$bounds, " +
-      "visibleBounds=$visibleBounds, visibilityUnverified=$visibilityUnverified, opacity=$opacity)"
+      "visibleBounds=$visibleBounds, visibilityUnverified=$visibilityUnverified, opacity=$opacity, " +
+      "layerRecomputed=$layerRecomputed)"
 }

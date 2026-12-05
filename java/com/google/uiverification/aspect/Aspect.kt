@@ -70,6 +70,10 @@ interface Aspect {
  * @property origin which toolkit draws the node, as the capture found it by structure (see
  *   [NodeOrigin]), or `null` for a node built without one, as in tests. The diff never reads it
  *   (overview.md P4); reports and the migration gate do.
+ * @property layerRecomputed whether the visible part of the node, and so of its aspects, depends on
+ *   a Compose graphics layer whose settings the capture recomputed by running the layer's block
+ *   again, as it does only in a Compose-to-Compose comparison (docs/visibility_capture.md, "Unknown
+ *   layers"). For reports; the diff never reads it.
  */
 data class CaptureNode(
   val id: NodeId,
@@ -78,6 +82,7 @@ data class CaptureNode(
   val collection: Boolean = false,
   val collectionItem: Boolean = false,
   val origin: NodeOrigin? = null,
+  val layerRecomputed: Boolean = false,
 )
 
 /**

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The internal members of Compose UI that only some Compose versions have. This file is for
+// The members of Compose UI that only some Compose versions have. This file is for
 // Compose 1.11 and 1.12; ../LayoutNodeBridgeCompat.kt is the same object for Compose 1.13 and
 // later. A build compiles exactly one of them (docs/gradle.md, "Members that only newer Compose
 // versions have"), and only LayoutNodeBridge calls them.
@@ -22,7 +22,23 @@
 
 package com.google.uiverification.capture.compose
 
-/** The members of [LayoutNodeBridge] that differ by Compose version: Compose 1.11 and 1.12. */
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.DefaultCameraDistance
+import androidx.compose.ui.graphics.DefaultShadowColor
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+
+/**
+ * The members of [LayoutNodeBridge] that differ by Compose version: Compose 1.11 and 1.12. They
+ * call the internal members of Compose UI that only some versions have, and implement its public
+ * interfaces whose members differ by version.
+ */
 internal object LayoutNodeBridgeCompat {
 
   /** Whether [layerAlpha] reads the alpha of every layer. */
@@ -39,4 +55,44 @@ internal object LayoutNodeBridgeCompat {
    */
   @Suppress("UNUSED_PARAMETER")
   fun layerAlpha(coordinator: androidx.compose.ui.node.NodeCoordinator): Float? = null
+
+  /**
+   * A [GraphicsLayerScope] that records what a layer block sets, for [LayoutNodeBridge.layerClips]
+   * to run the block of `Modifier.graphicsLayer { ... }` again. It starts from the values a layer
+   * has by default, as Compose's own scope does before it runs a block, and overrides every member,
+   * also those with a default implementation, which would drop what the block sets.
+   */
+  class RecordingScope(
+    override val density: Float,
+    override val fontScale: Float,
+    override val size: Size,
+  ) : GraphicsLayerScope {
+    override var scaleX = 1f
+    override var scaleY = 1f
+    override var alpha = 1f
+    override var translationX = 0f
+    override var translationY = 0f
+    override var shadowElevation = 0f
+    override var ambientShadowColor = DefaultShadowColor
+    override var spotShadowColor = DefaultShadowColor
+    override var rotationX = 0f
+    override var rotationY = 0f
+    override var rotationZ = 0f
+    override var cameraDistance = DefaultCameraDistance
+    override var transformOrigin = TransformOrigin.Center
+    override var shape: Shape = RectangleShape
+    override var clip = false
+    override var renderEffect: RenderEffect? = null
+    override var blendMode = BlendMode.SrcOver
+    override var colorFilter: ColorFilter? = null
+    override var compositingStrategy = CompositingStrategy.Auto
+
+    /**
+     * Whether every value the block set is one that decides the offscreen buffer as
+     * [LayoutNodeBridge.layerClips] models it: always, since every value of this Compose version's
+     * scope is recorded.
+     */
+    val modelsEveryValue: Boolean
+      get() = true
+  }
 }
