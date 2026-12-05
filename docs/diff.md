@@ -1022,6 +1022,37 @@ what the page drew; a toolkit version that draws the same ink is the same
 spec, and the legacy screen has no Compose at all. Where an SDK level keeps a
 value from being read, the `UnverifiedAspect` reason says so.
 
+## Compose-to-Compose comparisons
+
+A capture may assert what it is compared with, in the optional `comparison`
+of its JSON (`CaptureResult.comparison`, next to `conditions`). The one value,
+`compose-to-compose`, says that both captures are of the Compose screens of
+one app, before and after a change: a regression check, such as the check of a
+performance fix, rather than a legacy View screen against its migration.
+
+*   **Capture.** The test asserts it with `ui_verification.comparison =
+    compose-to-compose` (`CaptureExtras.comparison`), for both captures. Each
+    capture of a screen with a Compose node records it, the screen as it opens
+    and every step, held screen, and frame of a trace; a capture of a screen
+    without Compose content (a step that opens a View screen) records nothing,
+    on both sides alike, so it is compared as a migration would be.
+*   **Diff.** When either capture asserts a comparison, the diff adds the
+    screen check `comparison` after the capture conditions above
+    (`Diff.COMPARISON`). It matches when both assert the same, and is
+    `UNVERIFIED` otherwise, with nothing compared, as for a condition: one side
+    asserted something about the comparison that the other did not, which is
+    an error of the harness. The report says so: `UNVERIFIED screen:
+    comparison compose-to-compose -> not asserted (the captures do not assert
+    the same comparison; nothing was compared)`.
+*   **Format.** The field is optional: a capture without it, any capture taken
+    before it existed included, reads as asserting nothing, and the format
+    version stays 10 (`CaptureJson`). The diff never reads which toolkit drew
+    a node ([overview.md P4]); the assertion is about the comparison, made by
+    the test, and the capture checks only that the screen has Compose content.
+
+`CaptureJsonTest` reads and writes the field, and `DiffTest` checks the
+screen check.
+
 ## Display profiles
 
 A project captures each screen under several display profiles, so that a

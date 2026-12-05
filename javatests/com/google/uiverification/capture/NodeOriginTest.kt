@@ -51,6 +51,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.uiverification.aspect.CaptureJson
 import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.NodeOrigin
 import com.google.uiverification.aspect.TextAspect
 import com.google.uiverification.capture.compose.LayoutNodeBridge
@@ -94,6 +95,25 @@ class NodeOriginTest {
 
     assertThat(result.nodes.map { it.origin }.toSet()).containsExactly(NodeOrigin.VIEW)
     assertThat(originOfText(result, "ONE")).isEqualTo(NodeOrigin.VIEW)
+  }
+
+  /**
+   * A capture records the comparison it was asked to assert only on a screen with Compose nodes: a
+   * View screen cannot be compared as a Compose screen (docs/diff.md, "Compose-to-Compose
+   * comparisons").
+   */
+  @Test
+  fun comparisonIsRecordedOnlyOnAScreenWithComposeNodes() {
+    val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE)
+
+    show(compose { RedText("ONE") })
+    val composeScreen = ScreenCapture.capture(activity.window.decorView, extras = extras)
+    show(redTextView("ONE"))
+    val viewScreen = ScreenCapture.capture(activity.window.decorView, extras = extras)
+
+    assertThat(composeScreen.comparison).isEqualTo(Comparison.COMPOSE_TO_COMPOSE)
+    assertThat(viewScreen.comparison).isNull()
+    assertThat(capture().comparison).isNull()
   }
 
   @Test
