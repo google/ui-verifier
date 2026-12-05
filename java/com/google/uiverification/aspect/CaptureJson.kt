@@ -57,7 +57,9 @@ import kotlinx.serialization.json.put
  * - Version 8: captures did not record strict mode.
  * - Version 9: captures did not record the time zone or the locales.
  * - Version 10 (current): records time zone and locales, plus optional `accessibility` and
- *   `selectors` state snapshots.
+ *   `selectors` state snapshots, and an optional `comparison` ([CaptureResult.comparison]), added
+ *   without a new version: a capture without it reads with `null`, the comparison of every capture
+ *   taken before it.
  *
  * Without those fields, positions cannot be compared across a multi-window screen, the diff cannot
  * tell whether two dumps were taken under the same conditions or which lists hold each aspect, the
@@ -94,6 +96,7 @@ object CaptureJson {
       put("version", FORMAT_VERSION)
       putFloat("density", result.density)
       put("conditions", conditionsToJson(result.conditions))
+      result.comparison?.let { put("comparison", it.jsonName) }
       put("windows", JsonArray(result.state.windows.map(::windowToJson)))
       put("nodes", JsonArray(result.state.nodes.map(::nodeToJson)))
       put("aspects", JsonArray(result.state.aspects.map(::aspectToJson)))
@@ -124,6 +127,10 @@ object CaptureJson {
       conditions = conditionsFromJson(root.obj("conditions")),
       state = stateFromJson(root),
       probed = root["probed"]?.let { probedFromJson(it.asObject()) },
+      comparison =
+        root.stringOrNull("comparison")?.let { name ->
+          requireNotNull(Comparison.of(name)) { "Unknown comparison '$name'" }
+        },
     )
   }
 

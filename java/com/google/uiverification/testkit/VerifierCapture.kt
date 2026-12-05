@@ -38,6 +38,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.uiverification.aspect.CaptureFiles
 import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.DisplayProfile
 import com.google.uiverification.aspect.LegacyNondeterminism
 import com.google.uiverification.aspect.ProfileCaptures
@@ -2018,6 +2019,13 @@ abstract class VerifierCaptureTest {
     const val FRAMES_INFINITE_PROPERTY = "ui_verification.frames.infinite"
 
     /**
+     * The system property that asserts what every capture is compared with
+     * ([CaptureExtras.comparison]): `compose-to-compose` for a regression check of a Compose screen
+     * against itself (docs/diff.md, "Compose-to-Compose comparisons"); unset for a migration.
+     */
+    const val COMPARISON_PROPERTY = "ui_verification.comparison"
+
+    /**
      * The system property that selects a comma-separated subset of display profiles by name, e.g.
      * `phone_compact,tablet`. When unset or empty, every profile of the seam is captured.
      */
@@ -2156,6 +2164,13 @@ abstract class VerifierCaptureTest {
               } ?: FrameSampling.DEFAULT_MAX,
               infiniteAnimations = System.getProperty(FRAMES_INFINITE_PROPERTY) != "false",
             )
+          },
+        comparison =
+          System.getProperty(COMPARISON_PROPERTY)?.trim()?.let { value ->
+            requireNotNull(Comparison.of(value)) {
+              "-D$COMPARISON_PROPERTY='$value' is not one of " +
+                Comparison.entries.joinToString(", ") { it.jsonName }
+            }
           },
       )
   }

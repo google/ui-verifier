@@ -267,6 +267,40 @@ class CaptureJsonTest {
     }
   }
 
+  /**
+   * The comparison a capture asserts is written next to the conditions, read back, and left out
+   * when there is none, so that a capture that asserts nothing, such as one written before the
+   * field existed, reads as asserting nothing.
+   */
+  @Test
+  fun roundTripsTheComparison() {
+    val asserted =
+      CaptureResult(
+        DENSITY,
+        CONDITIONS,
+        ScreenState(listOf(hint)),
+        comparison = Comparison.COMPOSE_TO_COMPOSE,
+      )
+    val json = CaptureJson.write(asserted)
+
+    assertThat(json).contains(""""comparison":"compose-to-compose"""")
+    assertThat(CaptureJson.read(json)).isEqualTo(asserted)
+    val none = CaptureResult(DENSITY, CONDITIONS, listOf(hint))
+    assertThat(CaptureJson.write(none)).doesNotContain("comparison")
+    assertThat(CaptureJson.read(CaptureJson.write(none)).comparison).isNull()
+  }
+
+  @Test
+  fun rejectsAnUnknownComparison() {
+    val json =
+      CaptureJson.write(CaptureResult(DENSITY, CONDITIONS, listOf(hint)))
+        .replaceFirst(""""conditions":""", """"comparison":"view-to-view","conditions":""")
+
+    val error = assertThrows(IllegalArgumentException::class.java) { CaptureJson.read(json) }
+
+    assertThat(error).hasMessageThat().contains("view-to-view")
+  }
+
   @Test
   fun roundTripsWindows() {
     val windows =

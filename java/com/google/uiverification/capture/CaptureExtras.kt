@@ -16,6 +16,9 @@
 
 package com.google.uiverification.capture
 
+import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.Comparison
+
 /**
  * Optional data a capture records besides the aspects; nothing by default (byte-identical
  * captures).
@@ -25,12 +28,17 @@ package com.google.uiverification.capture
  *   reads them.
  * @property frames whether, and how, each step records frames of its screen while it moves, or
  *   `null` for none ([FrameSampling]).
+ * @property comparison what every capture asserts about the screen it is compared with
+ *   ([CaptureResult.comparison]), or `null` for no assertion. A capture records
+ *   [Comparison.COMPOSE_TO_COMPOSE] only when its screen has a Compose node, so that a screen with
+ *   no Compose content never claims to be compared as one.
  */
 data class CaptureExtras(
   val accessibility: Boolean = false,
   val testSelectors: Boolean = false,
   val screenshots: Boolean = false,
   val frames: FrameSampling? = null,
+  val comparison: Comparison? = null,
 ) {
   companion object {
     val NONE = CaptureExtras()
