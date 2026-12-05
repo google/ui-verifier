@@ -538,7 +538,9 @@ Not captured at all:
     capture reads one node info per View (see
     [TODO](TODO.md#read-the-virtual-nodes-of-a-views-accessibility-provider)).
 *   The state description, and the text a screen reader builds from a merged
-    node's children.
+    node's children. (In a Compose-to-Compose comparison the state description
+    of each Compose node is captured and decides; see
+    [Compose semantics](diff.md#compose-semantics).)
 
 ### Why
 
