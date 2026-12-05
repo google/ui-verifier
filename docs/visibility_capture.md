@@ -531,6 +531,27 @@ Answers:
     and `ComposeNode.visibilityUnverified`, and its text is reported unverified.
     See
     [Limitations](limitation.md#compose-layers-whose-settings-cannot-be-read).
+*   **Recomputed layers (Compose-to-Compose comparisons only).** When the
+    capture asserts `compose-to-compose`
+    ([diff.md](diff.md#compose-to-compose-comparisons)), the block of
+    `Modifier.graphicsLayer { ... }` is run again
+    (`LayoutNodeBridge.layerClips(recomputeBlocks = true)`): the block is read
+    from its element's inspectable values (`block`, of an element of the same
+    type as the public function returns, never of another modifier), and runs
+    on a scope that records every value it sets, starting from the defaults and
+    sized as the layer. The layer is then decided by the rule above. The
+    answer is not trusted, and the layer stays unknown, when the block throws,
+    when it sets a value outside the model (the outsets of Compose 1.13), or,
+    on Compose 1.13 and later, when the alpha it gives now differs from the
+    alpha the layer was last given (`NodeCoordinator.alpha`). Both captures of
+    such a comparison run the same code on the same virtual clock, so a block
+    that reads a value other than snapshot state reads the same on both sides;
+    a migration cannot assume that, and never runs a block. A node that such a
+    layer cuts is marked `ComposeNode.layerRecomputed`, written as
+    `"layerRecomputed": true` on its capture node, for reports; the diff does
+    not read it. A layer that a parent places with `placeWithLayer` has no
+    block to read and stays unknown. `ComposeTraversalLayerPixelTest` checks
+    the recomputed layers against pixels.
 
 ### Why layer detection is a workaround
 

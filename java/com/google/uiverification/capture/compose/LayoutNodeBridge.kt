@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.ValueElementSequence
 import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.unit.Density
 import com.google.uiverification.aspect.PxRect
 
 /**
@@ -116,8 +118,11 @@ object LayoutNodeBridge {
    *   an offscreen buffer, or `null` if there are none.
    * @property unknown the intersection of the window bounds of the layers whose offscreen buffer
    *   cannot be determined, or `null` if there are none.
+   * @property recomputed the intersection of the window bounds of the layers found to draw through
+   *   an offscreen buffer by running their block again (see [layerClips]), or `null` if there are
+   *   none.
    */
-  class LayerClips(val offscreen: PxRect?, val unknown: PxRect?)
+  class LayerClips(val offscreen: PxRect?, val unknown: PxRect?, val recomputed: PxRect? = null)
 
   /**
    * Returns the graphics layers on [node] that may cut off its descendants, or `null` if there are
@@ -157,17 +162,28 @@ object LayoutNodeBridge {
    * Compose version in use. The two points above are behavior, so a Compose update can break them
    * without breaking the build; `ComposeTraversalLayerPixelTest` checks each of them against
    * pixels.
+   *
+   * **Running the block again, for regressions.** With [recomputeBlocks], which the capture sets
+   * only in a Compose-to-Compose comparison, the block of `Modifier.graphicsLayer { ... }` is run
+   * again on a scope that records what it sets ([recomputedDrawsOffscreen]), and the layer is then
+   * decided by the same rule as the parameter form, in [LayerClips.recomputed] instead of
+   * [LayerClips.unknown]. Both captures of such a comparison run the same code on the same virtual
+   * clock, so a block that reads a value other than snapshot state reads the same on both sides,
+   * which a migration cannot assume. A layer that a parent places with `placeWithLayer` stays
+   * unknown: its block is a local value of the parent's placement code.
    */
   @ComposeInternalsWorkaround
-  fun layerClips(node: LayoutInfo): LayerClips? = bridgeCall {
+  fun layerClips(node: LayoutInfo, recomputeBlocks: Boolean = false): LayerClips? = bridgeCall {
     val layoutNode = node as androidx.compose.ui.node.LayoutNode
     var offscreen: PxRect? = null
     var unknown: PxRect? = null
+    var recomputed: PxRect? = null
     var modifierInfo: List<ModifierInfo>? = null
     val inner = layoutNode.innerCoordinator
     var coordinator: androidx.compose.ui.node.NodeCoordinator? = layoutNode.outerCoordinator
     while (coordinator != null) {
       if (coordinator.layer != null) {
+        var byBlock = false
         val drawn =
           when {
             coordinator === layoutNode.outerCoordinator ->
@@ -182,24 +198,91 @@ object LayoutNodeBridge {
                 if (modifierInfo == null) {
                   modifierInfo = layoutNode.getModifierInfo()
                 }
-                elementDrawsOffscreen(ownerElement(modifierInfo, placer))
+                val element = ownerElement(modifierInfo, placer)
+                elementDrawsOffscreen(element)
+                  ?: if (recomputeBlocks) {
+                    recomputedDrawsOffscreen(element, coordinator, layoutNode.density)?.also {
+                      byBlock = true
+                    }
+                  } else {
+                    null
+                  }
               }
             }
           }
         if (drawn != false) {
           val px = coordinator.boundsInWindow()
           val rect = PxRect(px.left, px.top, px.right, px.bottom)
-          if (drawn == true) {
-            offscreen = ComposeTraversal.clipTo(offscreen, rect)
-          } else {
-            unknown = ComposeTraversal.clipTo(unknown, rect)
+          when {
+            drawn == null -> unknown = ComposeTraversal.clipTo(unknown, rect)
+            byBlock -> recomputed = ComposeTraversal.clipTo(recomputed, rect)
+            else -> offscreen = ComposeTraversal.clipTo(offscreen, rect)
           }
         }
       }
       if (coordinator === inner) break
       coordinator = coordinator.wrapped
     }
-    if (offscreen == null && unknown == null) null else LayerClips(offscreen, unknown)
+    if (offscreen == null && unknown == null && recomputed == null) {
+      null
+    } else {
+      LayerClips(offscreen, unknown, recomputed)
+    }
+  }
+
+  /**
+   * Returns whether the layer that [element], the block form `Modifier.graphicsLayer { ... }`,
+   * configures on [coordinator] draws through an offscreen buffer, by running its block again, or
+   * `null` if [element] is not that form or the answer cannot be trusted.
+   *
+   * The element's type is private to Compose and recognized as in [elementDrawsOffscreen], by being
+   * of the same type as an element built with the public function; its inspectable values list the
+   * block, by the name `block`, and nothing reads its fields. The block runs on a
+   * [LayoutNodeBridgeCompat.RecordingScope] of the layer's size and [density], which starts from
+   * the default values as Compose's own scope does, and the settings it records are decided by
+   * [drawsOffscreen]. The answer is `null` when the block throws, when it sets a value that the
+   * model does not cover (the outsets of Compose 1.13), or, on Compose 1.13 and later, when the
+   * alpha it sets now differs from the alpha the layer was last given
+   * ([LayoutNodeBridgeCompat.layerAlpha]): the layer no longer holds what the block gives.
+   *
+   * Workaround: relies on the first point under "Why this is a workaround" in [layerClips] for the
+   * block form, and on the block giving the layer the same values when it runs again.
+   */
+  @ComposeInternalsWorkaround
+  private fun recomputedDrawsOffscreen(
+    element: Modifier?,
+    coordinator: androidx.compose.ui.node.NodeCoordinator,
+    density: Density,
+  ): Boolean? {
+    if (element == null || element.javaClass !== blockGraphicsLayerElementType) return null
+    var block: Function1<*, *>? = null
+    for (property in inspectorProperties(element as ModifierNodeElement<*>)) {
+      if (property.name == BLOCK) block = property.value as? Function1<*, *>
+    }
+    @Suppress("UNCHECKED_CAST") val run = block as? (GraphicsLayerScope) -> Unit ?: return null
+    val size = coordinator.size
+    val scope =
+      LayoutNodeBridgeCompat.RecordingScope(
+        density.density,
+        density.fontScale,
+        Size(size.width.toFloat(), size.height.toFloat()),
+      )
+    try {
+      run(scope)
+    } catch (e: RuntimeException) {
+      return null
+    }
+    if (!scope.modelsEveryValue) return null
+    val given = LayoutNodeBridgeCompat.layerAlpha(coordinator)
+    val clampedAlpha = if (scope.alpha.isNaN()) 0f else scope.alpha.coerceIn(0f, 1f)
+    if (given != null && given.coerceIn(0f, 1f) != clampedAlpha) return null
+    return drawsOffscreen(
+      scope.compositingStrategy,
+      clampedAlpha,
+      scope.blendMode,
+      scope.colorFilter,
+      scope.renderEffect,
+    )
   }
 
   /**
@@ -237,7 +320,7 @@ object LayoutNodeBridge {
       if (coordinator.layer != null) {
         val read = LayoutNodeBridgeCompat.layerAlpha(coordinator)
         when {
-          read != null -> product *= read
+          read != null -> product *= clampAlpha(read)
           // A layer the parent placed the node with. Only the root's is known: see above.
           coordinator === layoutNode.outerCoordinator -> if (!placedByRoot(layoutNode)) return null
           else -> {
@@ -247,7 +330,8 @@ object LayoutNodeBridge {
             if (modifierInfo == null) {
               modifierInfo = layoutNode.getModifierInfo()
             }
-            product *= elementAlpha(ownerElement(modifierInfo, placer)) ?: return null
+            val a = elementAlpha(ownerElement(modifierInfo, placer)) ?: return null
+            product *= clampAlpha(a)
           }
         }
       }
@@ -368,6 +452,20 @@ object LayoutNodeBridge {
   private val graphicsLayerElementType: Class<*> = Modifier.graphicsLayer(alpha = 0.5f).javaClass
 
   /**
+   * The class of the element that the block form `Modifier.graphicsLayer { ... }` returns, which is
+   * private to Compose and lists its block as an inspectable value, explicitly and without
+   * reflection.
+   *
+   * Workaround: relies on the first point under "Why this is a workaround" in [layerClips], for the
+   * block form.
+   */
+  @ComposeInternalsWorkaround
+  private val blockGraphicsLayerElementType: Class<*> = Modifier.graphicsLayer {}.javaClass
+
+  /** The name of the inspectable value of the block form's element that holds the block. */
+  private const val BLOCK = "block"
+
+  /**
    * The class of the element that `Modifier.paint(...)`, `Image`, and `Icon` return, which is
    * private to Compose and overrides `inspectableProperties` explicitly without reflection.
    */
@@ -472,7 +570,12 @@ object LayoutNodeBridge {
    * true }` is not read (docs/limitation.md).
    */
   @ComposeInternalsWorkaround
-  fun ownClips(node: LayoutInfo, drawNode: DrawNode): List<OwnClip> = bridgeCall {
+  fun ownClips(
+    node: LayoutInfo,
+    drawNode: DrawNode,
+    recomputeBlocks: Boolean = false,
+  ): List<OwnClip> = bridgeCall {
+    val layoutNode = node as androidx.compose.ui.node.LayoutNode
     val infos = node.getModifierInfo()
     var last = -1
     for ((i, info) in infos.withIndex()) {
@@ -481,25 +584,59 @@ object LayoutNodeBridge {
     val clips = ArrayList<OwnClip>()
     for (i in 0 until last) {
       val element = infos[i].modifier
-      if (element.javaClass !== graphicsLayerElementType) continue
-      var clip: Boolean? = null
-      var shape: Shape? = null
-      var ambiguous = false
-      for (value in inspectorProperties(element as ModifierNodeElement<*>)) {
-        when (val v = value.value) {
-          is Boolean -> {
-            if (clip != null) ambiguous = true
-            clip = v
-          }
-          is Shape -> {
-            if (shape != null) ambiguous = true
-            shape = v
+      if (element.javaClass === graphicsLayerElementType) {
+        var clip: Boolean? = null
+        var shape: Shape? = null
+        var ambiguous = false
+        for (value in inspectorProperties(element as ModifierNodeElement<*>)) {
+          when (val v = value.value) {
+            is Boolean -> {
+              if (clip != null) ambiguous = true
+              clip = v
+            }
+            is Shape -> {
+              if (shape != null) ambiguous = true
+              shape = v
+            }
           }
         }
+        if (!ambiguous && clip == true && shape != null) {
+          clips += OwnClip(shape, infos[i].coordinates)
+        }
+      } else if (recomputeBlocks && element.javaClass === blockGraphicsLayerElementType) {
+        val scope = recordBlockLayer(element, infos[i].coordinates.size, layoutNode.density)
+        if (scope != null && scope.modelsEveryValue && scope.clip) {
+          clips += OwnClip(scope.shape, infos[i].coordinates)
+        }
       }
-      if (!ambiguous && clip == true && shape != null) clips += OwnClip(shape, infos[i].coordinates)
     }
     clips
+  }
+
+  private fun clampAlpha(alpha: Float): Float = if (alpha.isNaN()) 0f else alpha.coerceIn(0f, 1f)
+
+  private fun recordBlockLayer(
+    element: Modifier,
+    size: androidx.compose.ui.unit.IntSize,
+    density: Density,
+  ): LayoutNodeBridgeCompat.RecordingScope? {
+    var block: Function1<*, *>? = null
+    for (property in inspectorProperties(element as ModifierNodeElement<*>)) {
+      if (property.name == BLOCK) block = property.value as? Function1<*, *>
+    }
+    @Suppress("UNCHECKED_CAST") val run = block as? (GraphicsLayerScope) -> Unit ?: return null
+    val scope =
+      LayoutNodeBridgeCompat.RecordingScope(
+        density.density,
+        density.fontScale,
+        Size(size.width.toFloat(), size.height.toFloat()),
+      )
+    return try {
+      run(scope)
+      scope
+    } catch (e: RuntimeException) {
+      null
+    }
   }
 
   /**

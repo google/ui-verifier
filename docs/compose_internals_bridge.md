@@ -340,7 +340,7 @@ The oracle enforces two strict guardrails around Compose internals:
 | `semanticsConfiguration(LayoutInfo)` | `(node as LayoutNode).semanticsConfiguration` | Read unmerged node semantics (`GetTextLayoutResult`, `EditableText`, `VerifierSkip`) in `O(1)` even inside `clearAndSetSemantics` subtrees | `LayoutNodeBridgeTest`, `ComposeTextCaptureTest` |
 | `isTransparent(LayoutInfo)` | `layoutNode.innerCoordinator.isTransparent()` | Skip subtrees drawn with `alpha = 0f` | `ComposeTraversalTest` |
 | `drawNodes(LayoutInfo)` | `layoutNode.nodes`, `Nodes.Draw`, `Nodes.Layout` | Distinguish `Draw + Layout` image nodes from draw-only backgrounds, borders, `Canvas`, and M3 toggles | `ComposeImageCaptureTest` |
-| `layerClips(LayoutInfo)` & `layerAlpha(LayoutInfo)` | `NodeCoordinator` chain + `graphicsLayerElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`); on Compose 1.13 and later, `layerAlpha` reads `NodeCoordinator.alpha` (`LayoutNodeBridgeCompat`) | Clip descendants to ancestor offscreen layers and read node `opacity` | `ComposeTraversalLayerPixelTest`, `TextOpacityCaptureTest` |
+| `layerClips(LayoutInfo)` & `layerAlpha(LayoutInfo)` | `NodeCoordinator` chain + `graphicsLayerElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`); on Compose 1.13 and later, `layerAlpha` reads `NodeCoordinator.alpha` (`LayoutNodeBridgeCompat`); in a Compose-to-Compose comparison, `layerClips` runs the block of `blockGraphicsLayerElementType` again on `LayoutNodeBridgeCompat.RecordingScope` | Clip descendants to ancestor offscreen layers and read node `opacity` | `ComposeTraversalLayerPixelTest`, `TextOpacityCaptureTest` |
 | `ownClips(LayoutInfo, DrawNode)` | `LayoutInfo.getModifierInfo()` + `graphicsLayerElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`) | Mask isolated image drawings by `Modifier.clip(shape)` | `ComposeImageClipTest` |
 | `painter(LayoutInfo, LayoutCoordinates)` | `LayoutInfo.getModifierInfo()` + `painterElementType` `InspectorInfo` (`@ComposeInternalsWorkaround`) | Read `Painter.intrinsicSize` for `ImageCandidates` without inspecting custom modifiers | `LayoutNodeBridgeTest`, `ImageCandidatesTest` |
 | `interopView(LayoutInfo)` | `InteroperableComposeUiNode.getInteropView()` (`@InternalComposeUiApi`) | Traverse `AndroidView` subtrees embedded inside Compose | `LayoutNodeBridgeTest`, `NodeOriginTest` |
@@ -359,7 +359,11 @@ The oracle enforces two strict guardrails around Compose internals:
         Compose 1.13 and later their node-level `opacity` is read too; before,
         only that style check is marked `UNOBSERVABLE`.
     *   Descendants that visually overflow outside an unknown layer's bounds are
-        reported `UNVERIFIED` rather than guessed.
+        reported `UNVERIFIED` rather than guessed. In a Compose-to-Compose
+        comparison only, the block of `Modifier.graphicsLayer { ... }` is run
+        again on a recording scope, read from its element's explicit
+        inspectable values, and decides the layer, marked as recomputed
+        ([Visibility capture][layer-clipping]).
 2.  **Custom modifiers that both measure and draw.** A custom modifier node that
     implements both `DrawModifierNode` and `LayoutModifierNode` without text
     semantics is treated as an image node, matching how a custom `ImageView`

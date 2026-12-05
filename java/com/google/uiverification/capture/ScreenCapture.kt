@@ -176,8 +176,11 @@ object ScreenCapture {
     val aspects = mutableListOf<Aspect>()
     val nodes = mutableListOf<CaptureNode>()
     val visited = mutableListOf<Pair<Node, ScreenWindow>>()
+    // Running layer blocks again is safe only when both sides run the same code (docs/
+    // visibility_capture.md, "Unknown layers").
+    val recomputeLayerBlocks = extras.comparison == Comparison.COMPOSE_TO_COMPOSE
     for (window in windows) {
-      visitWindow(root, window, excluded, strict) { node ->
+      visitWindow(root, window, excluded, strict, recomputeLayerBlocks) { node ->
         visited.add(node to window)
         val exclusion = node.exclusion
         if (exclusion != null) aspects.add(onScreen(region(node, exclusion), window))
@@ -389,7 +392,9 @@ object ScreenCapture {
     strict: Boolean = false,
     visit: (Node) -> Unit,
   ) {
-    for (window in ScreenWindows.of(root)) visitWindow(root, window, excluded, strict, visit)
+    for (window in ScreenWindows.of(root)) {
+      visitWindow(root, window, excluded, strict, recomputeLayerBlocks = false, visit)
+    }
   }
 
   /**
@@ -401,6 +406,7 @@ object ScreenCapture {
     window: ScreenWindow,
     excluded: List<ExcludedClass>,
     strict: Boolean,
+    recomputeLayerBlocks: Boolean,
     visit: (Node) -> Unit,
   ) {
     val (start, rootPath) =
@@ -409,7 +415,17 @@ object ScreenCapture {
       } else {
         window.root to "$WINDOW_PATH${window.index}"
       }
-    visitViews(start, rootPath, null, null, null, excluded, visit, strict = strict)
+    visitViews(
+      start,
+      rootPath,
+      null,
+      null,
+      null,
+      excluded,
+      visit,
+      strict = strict,
+      recomputeLayerBlocks = recomputeLayerBlocks,
+    )
   }
 
   /** The node of [node] for the capture, in window pixels. */
@@ -428,6 +444,7 @@ object ScreenCapture {
           node.composeNode.parentId,
           node.composeNode.bounds,
           origin = NodeOrigin.COMPOSE,
+          layerRecomputed = node.composeNode.layerRecomputed,
         )
     }
 
@@ -545,6 +562,8 @@ object ScreenCapture {
    * @param strict whether declared exclusions are ignored.
    * @param parentOpacity the opacity of the Compose node that embeds [root], or `null` if it is not
    *   known ([ViewTraversal.visibleNodes]).
+   * @param recomputeLayerBlocks whether Compose layers of the block form are decided by running
+   *   their block again ([ComposeTraversal.visibleNodes]).
    */
   internal fun visitViews(
     root: View,
@@ -557,6 +576,7 @@ object ScreenCapture {
     embedded: Boolean = false,
     strict: Boolean = false,
     parentOpacity: Float? = 1f,
+    recomputeLayerBlocks: Boolean = false,
   ) {
     val clipPx = clip?.let(::toRectOutward)
     val descendInto = { view: View ->
@@ -586,13 +606,21 @@ object ScreenCapture {
         }
         val composeNodes =
           try {
-            ComposeTraversal.visibleNodes(node, composeDescend)
+            ComposeTraversal.visibleNodes(node, composeDescend, recomputeLayerBlocks)
           } catch (e: ComposeBridgeLinkageException) {
             visit(Node.OfView(node, e.message ?: COMPOSE_BRIDGE_REASON, NodeOrigin.HOST, exclusion))
             continue
           }
         visit(Node.OfView(node, unverified, origin, exclusion))
-        visitComposeNodes(node, composeNodes, unverified, excluded, strict, visit)
+        visitComposeNodes(
+          node,
+          composeNodes,
+          unverified,
+          excluded,
+          strict,
+          recomputeLayerBlocks,
+          visit,
+        )
       } else {
         visit(Node.OfView(node, unverified, origin, exclusion))
       }
@@ -612,6 +640,7 @@ object ScreenCapture {
     unverified: String?,
     excluded: List<ExcludedClass>,
     strict: Boolean,
+    recomputeLayerBlocks: Boolean,
     visit: (Node) -> Unit,
   ) {
     for (composeNode in composeNodes) {
@@ -636,6 +665,7 @@ object ScreenCapture {
         embedded = true,
         strict = strict,
         parentOpacity = composeNode.opacity,
+        recomputeLayerBlocks = recomputeLayerBlocks,
       )
     }
   }
