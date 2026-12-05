@@ -428,7 +428,9 @@ Affordances are captured, paired, and compared (see
 [Affordances](diff.md#affordances)), but their findings are report-only: the
 report lists them apart (`DiffReport.affordances`), and no affordance finding
 makes a report `MATCHED`, `UNMATCHED`, or `UNVERIFIED` (unless strict
-accessibility mode is on; see [Accessibility](accessibility.md)). Three values
+accessibility mode is on; see [Accessibility](accessibility.md), or both
+captures assert a Compose-to-Compose comparison; see
+[Compose-to-Compose comparisons][compose-to-compose]). Three values
 decide apart from them: the `enabled` and `focused` state of overlapping
 actionable elements that take a click, a long click, or text (see
 [Enabled and focused state](diff.md#enabled-and-focused-state)), and the toggle
@@ -522,7 +524,9 @@ traces, which act on both screens and compare what follows.
 
 Content descriptions are captured, paired, and compared, but every finding is
 report-only (see [Content descriptions](diff.md#content-descriptions), unless
-strict accessibility mode is on; see [Accessibility](accessibility.md)). So a
+strict accessibility mode is on; see [Accessibility](accessibility.md), or both
+captures assert a Compose-to-Compose comparison; see
+[Compose-to-Compose comparisons][compose-to-compose]). So a
 migration that changes, drops, or adds the description of an element is not
 `UNMATCHED` for it; the report shows the difference.
 
@@ -1377,6 +1381,7 @@ after the cut are not compared on that profile
 [P5]: ../overview.md#design-principles
 [affordances-limitation]: #affordances-do-not-decide-the-verdict
 [clipped-elements]: visibility_capture.md#decision-1-clipped-elements-are-not-captured
+[compose-to-compose]: diff.md#compose-to-compose-comparisons
 [focus-stop-model]: accessibility.md#focus-stop-model
 [infinite-animations]: regression_motion.md#infinite-animations
 [layer-workaround]: visibility_capture.md#why-layer-detection-is-a-workaround

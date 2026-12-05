@@ -1050,8 +1050,23 @@ performance fix, rather than a legacy View screen against its migration.
     a node ([overview.md P4]); the assertion is about the comparison, made by
     the test, and the capture checks only that the screen has Compose content.
 
+When both captures assert `compose-to-compose`, the checks that are
+report-only only because the reference of a migration is a View screen decide:
+
+| Check | Report-only in a migration because | Compose-to-Compose |
+| --- | --- | --- |
+| Affordances ([Affordances](#affordances)) | View flags are not effects (`isClickable` set to swallow touches), and the toolkits merge semantics differently | the same semantics on both sides: actions, enabled state, and region decide |
+| Content descriptions ([Content descriptions](#content-descriptions)) | the wording differs per toolkit ("Navigate up" against "Back"), and descriptions sit on different nodes | the same components: the descriptions decide, paired or not |
+
+Their findings are then findings of the screen (`DiffReport.findings` and
+`probedFindings`), with the declared exclusions honored as for any finding
+that decides, and `DiffReport.affordances` and `descriptions` are empty. The
+steps, held screens, and frames of a trace carry the assertion too, so the
+same holds for them; whether held screens and frames decide is still set by
+`held` and `frames` ([Regression mode](regression_motion.md)).
+
 `CaptureJsonTest` reads and writes the field, and `DiffTest` checks the
-screen check.
+screen check and the deciding affordances and descriptions.
 
 ## Display profiles
 
@@ -1301,7 +1316,9 @@ screens report different affordances for the same behavior (see
 [Limitations](limitation.md#affordances-do-not-decide-the-verdict)). Whether an
 element responds, with its enabled state, long click, and scroll, is left to
 the UI action traces. One value is compared as a finding that decides: the
-toggle state (see [Toggle state](#toggle-state)).
+toggle state (see [Toggle state](#toggle-state)). In a Compose-to-Compose
+comparison every affordance finding decides (see
+[Compose-to-Compose comparisons](#compose-to-compose-comparisons)).
 
 Within a finding, the actions and the enabled state must be equal. (The
 enabled state and the focus also decide, apart; see
@@ -1510,7 +1527,9 @@ reader speaks them.
         content descriptions in different places, see below).
 
 The capture is still needed: the UI action traces find their targets by
-description, and the reports show the descriptions.
+description, and the reports show the descriptions. In a Compose-to-Compose
+comparison every description finding decides (see
+[Compose-to-Compose comparisons](#compose-to-compose-comparisons)).
 
 To strictly compare accessibility contracts (spoken labels, roles, states,
 actions, and focus grouping), see [Strict accessibility mode](accessibility.md).
