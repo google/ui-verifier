@@ -238,7 +238,9 @@ internal const val REPORT_ONLY = "report-only"
  * @property affordances the findings of the affordances of the screens as captured. They are
  *   report-only: neither [verdict] nor [count] reads them, because equivalent screens report
  *   different affordances (docs/limitation.md, "Affordances do not decide the verdict"). The toggle
- *   state of the elements that can be checked is compared apart, as findings (`ToggleDiff`).
+ *   state of the elements that can be checked is compared apart, as findings (`ToggleDiff`). Empty
+ *   when both captures assert a Compose-to-Compose comparison: the affordance findings are then in
+ *   [findings], where they decide (docs/diff.md, "Compose-to-Compose comparisons").
  * @property probedAffordances the same for state B.
  * @property reportOnlyChecks checks about the screens as a whole that do not decide: neither
  *   [verdict] nor [count] reads them. The `windows` check compares how many windows each screen is
@@ -252,7 +254,8 @@ internal const val REPORT_ONLY = "report-only"
  * @property descriptions the findings of the content descriptions of the screens as captured,
  *   paired or not. They are report-only: neither [verdict] nor [count] reads them, because the
  *   wording of a description is free per implementation and a dropped description would pass anyway
- *   (docs/diff.md, "Content descriptions").
+ *   (docs/diff.md, "Content descriptions"). Empty when both captures assert a Compose-to-Compose
+ *   comparison, as [affordances] is.
  * @property probedDescriptions the same for state B.
  * @property entryCrossings the pairs of the screens as captured that one screen draws in a list
  *   entry and the other in another entry of the paired list, each a finding with an

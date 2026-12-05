@@ -70,6 +70,12 @@ import java.util.IdentityHashMap
  * per implementation, and a description dropped on one screen would pass anyway (docs/diff.md,
  * "Content descriptions").
  *
+ * **Compose-to-Compose comparisons.** When both captures assert [Comparison.COMPOSE_TO_COMPOSE]
+ * ([CaptureResult.comparison], checked as the screen check [COMPARISON]), the affordance and
+ * content description findings decide instead, as findings of the screen: the same components are
+ * on both sides, so they cannot differ for the reasons above (docs/diff.md, "Compose-to-Compose
+ * comparisons").
+ *
  * **Accessibility.** Focus stops built from accessibility snapshots are compared by
  * [AccessibilityDiff], when enabled ([DiffConfig.accessibility]). In strict mode they decide the
  * developer verdict ([Category.ACCESSIBILITY]); in report mode they are report-only.
@@ -252,6 +258,9 @@ object Diff {
     val entryCrossings = ArrayList<Finding>()
     val outOfScope = ArrayList<Finding>()
     val exclusions = ExclusionDiff.pair(legacy.state, migrated.state, ignore)
+    // The screen check of the comparison has matched, so both captures assert the same.
+    val composeToCompose = legacy.comparison == Comparison.COMPOSE_TO_COMPOSE
+    val semantics = compareSemantics(legacy.state, migrated.state, exclusions, composeToCompose)
     val findings =
       compare(
         legacy.state,
@@ -262,10 +271,10 @@ object Diff {
         exclusions,
         outOfScope,
         migrationLeft,
-      )
-    val affordances = compareAffordances(legacy.state.aspects, migrated.state.aspects)
+      ) + semantics.deciding
+    val affordances = semantics.affordances
     val states = compareStates(legacy.state, migrated.state, exclusions)
-    val descriptions = compareDescriptions(legacy.state.aspects, migrated.state.aspects)
+    val descriptions = semantics.descriptions
     val reportOnlyChecks =
       mutableListOf(compareWindows(legacy.state.windows, migrated.state.windows))
 
@@ -366,8 +375,14 @@ object Diff {
     val hasProbed = l.fields.isNotEmpty() || m.fields.isNotEmpty()
     val probedExclusions =
       if (hasProbed) ExclusionDiff.pair(l.state, m.state, ignore) else emptyList()
-    val probed =
+    val probedSemantics =
       if (hasProbed) {
+        compareSemantics(l.state, m.state, probedExclusions, composeToCompose)
+      } else {
+        null
+      }
+    val probed =
+      if (probedSemantics != null) {
         compare(
           l.state,
           m.state,
@@ -377,22 +392,12 @@ object Diff {
           probedExclusions,
           probedOutOfScope,
           migrationLeft,
-        )
+        ) + probedSemantics.deciding
       } else {
         emptyList()
       }
-    val probedDescriptions =
-      if (hasProbed) {
-        compareDescriptions(l.state.aspects, m.state.aspects)
-      } else {
-        emptyList()
-      }
-    val probedAffordances =
-      if (hasProbed) {
-        compareAffordances(l.state.aspects, m.state.aspects)
-      } else {
-        emptyList()
-      }
+    val probedDescriptions = probedSemantics?.descriptions.orEmpty()
+    val probedAffordances = probedSemantics?.affordances.orEmpty()
     val probedStates =
       if (hasProbed) {
         compareStates(l.state, m.state, probedExclusions)
@@ -1013,10 +1018,46 @@ object Diff {
   }
 
   /**
-   * Pairs and compares the affordances of one state ([AffordanceDiff]), for the report only; the
-   * toggle states are compared apart by [compareToggles]. An unobserved node does not make an
-   * affordance unverified: the affordance comes from the accessibility node, which is observed
-   * regardless.
+   * The findings of the affordances and the content descriptions of one state: [deciding] when both
+   * captures assert a Compose-to-Compose comparison, and [affordances] and [descriptions], which
+   * are report-only, otherwise.
+   */
+  private class SemanticsFindings(
+    val deciding: List<Finding>,
+    val affordances: List<Finding>,
+    val descriptions: List<Finding>,
+  )
+
+  /**
+   * Compares the affordances and the content descriptions of one state. They are report-only
+   * because equivalent View and Compose screens report different affordances and word their
+   * descriptions freely (docs/limitation.md, "Affordances do not decide the verdict" and "Content
+   * descriptions do not decide the verdict"). When both captures assert a Compose-to-Compose
+   * comparison ([composeToCompose]), the same components are on both sides, so those differences
+   * cannot occur and the findings decide, with the declared exclusions honored as for any finding
+   * that decides (docs/diff.md, "Compose-to-Compose comparisons").
+   */
+  private fun compareSemantics(
+    legacy: ScreenState,
+    migrated: ScreenState,
+    exclusions: List<ExclusionPair>,
+    composeToCompose: Boolean,
+  ): SemanticsFindings {
+    val affordances = compareAffordances(legacy.aspects, migrated.aspects)
+    val descriptions = compareDescriptions(legacy.aspects, migrated.aspects)
+    return if (composeToCompose) {
+      val deciding = ExclusionDiff.apply(legacy, migrated, exclusions, affordances + descriptions)
+      SemanticsFindings(deciding, emptyList(), emptyList())
+    } else {
+      SemanticsFindings(emptyList(), affordances, descriptions)
+    }
+  }
+
+  /**
+   * Pairs and compares the affordances of one state ([AffordanceDiff]), for the report only unless
+   * the comparison is Compose-to-Compose ([compareSemantics]); the toggle states are compared apart
+   * by [compareToggles]. An unobserved node does not make an affordance unverified: the affordance
+   * comes from the accessibility node, which is observed regardless.
    */
   private fun compareAffordances(legacy: List<Aspect>, migrated: List<Aspect>): List<Finding> {
     val findings = ArrayList<Finding>()
@@ -1035,11 +1076,12 @@ object Diff {
 
   /**
    * Pairs and compares the content descriptions of one state ([ContentDescriptionDiff]), for the
-   * report only, as affordances are: descriptions are paired by their characters, then by the
-   * overlap of their nodes' bounds ([ContentDescriptionDiff.pair]), and never with drawn text; a
-   * description left without a partner is missing or unexpected (docs/diff.md, "Content
-   * descriptions"). An unobserved node does not make a description unverified: the description
-   * comes from the accessibility node, which is observed regardless.
+   * report only unless the comparison is Compose-to-Compose ([compareSemantics]), as affordances
+   * are: descriptions are paired by their characters, then by the overlap of their nodes' bounds
+   * ([ContentDescriptionDiff.pair]), and never with drawn text; a description left without a
+   * partner is missing or unexpected (docs/diff.md, "Content descriptions"). An unobserved node
+   * does not make a description unverified: the description comes from the accessibility node,
+   * which is observed regardless.
    */
   private fun compareDescriptions(legacy: List<Aspect>, migrated: List<Aspect>): List<Finding> {
     val result =

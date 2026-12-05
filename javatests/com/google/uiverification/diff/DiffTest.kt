@@ -27,6 +27,7 @@ import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.CaptureWindow
 import com.google.uiverification.aspect.Comparison
+import com.google.uiverification.aspect.ContentDescriptionAspect
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.GateFacts
@@ -738,6 +739,63 @@ class DiffTest {
 
     val none = Diff.diff(screen, screen)
     assertThat(none.screenChecks.map { it.dimension }).doesNotContain(Diff.COMPARISON)
+  }
+
+  /**
+   * An affordance whose actions changed, and a content description whose words changed, are
+   * report-only in a migration and decide when both captures assert a Compose-to-Compose
+   * comparison, as findings of the screen.
+   */
+  @Test
+  fun composeToCompose_affordancesAndDescriptionsDecide() {
+    val region = PxRect(0f, 40f, 96f, 136f)
+    val click = setOf(AffordanceAspect.Action.CLICK)
+    val longClick = setOf(AffordanceAspect.Action.CLICK, AffordanceAspect.Action.LONG_CLICK)
+    fun screen(actions: Set<AffordanceAspect.Action>, description: String) =
+      capture(
+        text("Title", 0f),
+        AffordanceAspect(NodeId("c/1"), region, "test", actions, enabled = true, checked = null),
+        ContentDescriptionAspect(NodeId("c/1"), region, "test", description),
+      )
+    val before = screen(click, "Play")
+    val after = screen(longClick, "Pause")
+
+    val migration = Diff.diff(before, after)
+    assertThat(migration.verdict).isEqualTo(MATCHED)
+    assertThat(summary(migration.affordances)).containsExactly("UNMATCHED actions")
+    assertThat(summary(migration.descriptions))
+      .containsExactly("UNMATCHED ${ContentDescriptionDiff.DESCRIPTION}")
+
+    val asserted = Comparison.COMPOSE_TO_COMPOSE
+    val regression =
+      Diff.diff(before.copy(comparison = asserted), after.copy(comparison = asserted))
+    assertThat(regression.verdict).isEqualTo(UNMATCHED)
+    assertThat(regression.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(regression.affordances).isEmpty()
+    assertThat(regression.descriptions).isEmpty()
+    assertThat(summary(regression.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED actions", "UNMATCHED ${ContentDescriptionDiff.DESCRIPTION}")
+
+    val same = Diff.diff(before.copy(comparison = asserted), before.copy(comparison = asserted))
+    assertThat(same.verdict).isEqualTo(MATCHED)
+    assertThat(same.findings.map { it.legacy }.filterIsInstance<AffordanceAspect>()).hasSize(1)
+  }
+
+  /** A description dropped in a Compose-to-Compose comparison is missing, and decides. */
+  @Test
+  fun composeToCompose_aDroppedDescriptionIsMissing() {
+    val region = PxRect(0f, 40f, 96f, 136f)
+    val asserted = Comparison.COMPOSE_TO_COMPOSE
+    val before =
+      capture(text("Title", 0f), ContentDescriptionAspect(NodeId("c/1"), region, "test", "Play"))
+        .copy(comparison = asserted)
+    val after = capture(text("Title", 0f)).copy(comparison = asserted)
+
+    val report = Diff.diff(before, after)
+
+    assertThat(report.verdict).isEqualTo(UNMATCHED)
+    assertThat(summary(report.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${Finding.MISSING}")
   }
 
   // Windows.
