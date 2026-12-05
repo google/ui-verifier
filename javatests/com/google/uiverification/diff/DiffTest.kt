@@ -41,6 +41,7 @@ import com.google.uiverification.aspect.ProbedState
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.ReportOnly
 import com.google.uiverification.aspect.ScreenState
+import com.google.uiverification.aspect.SemanticsAspect
 import com.google.uiverification.aspect.TextAspect
 import com.google.uiverification.aspect.TextDimension
 import com.google.uiverification.aspect.TextStyle
@@ -796,6 +797,48 @@ class DiffTest {
     assertThat(report.verdict).isEqualTo(UNMATCHED)
     assertThat(summary(report.findings.filter { it.verdict != MATCHED }))
       .containsExactly("UNMATCHED ${Finding.MISSING}")
+  }
+
+  /**
+   * In a Compose-to-Compose comparison the Compose semantics decide: a slider whose progress
+   * changed and a node that lost a custom action are UNMATCHED, and equal ones match.
+   */
+  @Test
+  fun composeToCompose_composeSemanticsDecide() {
+    val region = PxRect(0f, 40f, 400f, 88f)
+    val asserted = Comparison.COMPOSE_TO_COMPOSE
+    fun screen(current: Float, customActions: List<String>) =
+      capture(
+          text("Volume", 0f),
+          SemanticsAspect(
+            NodeId("c/1"),
+            region,
+            "test",
+            progress = SemanticsAspect.ProgressRange(current, 0f, 1f, steps = 0),
+            actions = listOf("SetProgress"),
+            customActions = customActions,
+          ),
+        )
+        .copy(comparison = asserted)
+    val before = screen(0.4f, listOf("Reset"))
+
+    assertThat(Diff.diff(before, before).verdict).isEqualTo(MATCHED)
+    val moved = Diff.diff(before, screen(0.6f, listOf("Reset")))
+    assertThat(moved.verdict).isEqualTo(UNMATCHED)
+    assertThat(summary(moved.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${SemanticsDiff.PROGRESS}")
+    val dropped = Diff.diff(before, screen(0.4f, emptyList()))
+    assertThat(summary(dropped.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${SemanticsDiff.CUSTOM_ACTIONS}")
+  }
+
+  /** Compose semantics in a capture that asserts no comparison are rejected, never ignored. */
+  @Test
+  fun composeSemantics_withoutAComparison_areRejected() {
+    val semantics = SemanticsAspect(NodeId("c/1"), PxRect(0f, 0f, 10f, 10f), "test", role = "Button")
+    val screen = capture(text("Title", 0f), semantics)
+
+    assertThrows(IllegalArgumentException::class.java) { Diff.diff(screen, screen) }
   }
 
   // Windows.

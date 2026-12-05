@@ -1068,6 +1068,39 @@ same holds for them; whether held screens and frames decide is still set by
 `CaptureJsonTest` reads and writes the field, and `DiffTest` checks the
 screen check and the deciding affordances and descriptions.
 
+### Compose semantics
+
+A capture that asserts `compose-to-compose` also records, for each Compose node
+that sets any of them, the semantics of the node's own configuration (before
+Compose merges it into an ancestor) that a View screen has no counterpart of
+(`SemanticsAspect`, kind `semantics`, `ComposeSemanticsCapture`):
+
+*   the role (`SemanticsProperties.Role`, as Compose names it: `Button`,
+    `Switch`);
+*   the state description (`SemanticsProperties.StateDescription`);
+*   the progress (`ProgressBarRangeInfo`: current value, range, and steps), of
+    a slider or a progress indicator;
+*   the semantics actions (every key whose value is an `AccessibilityAction`,
+    by its name: `OnClick`, `SetProgress`, `ScrollBy`, `Expand`, ...), and the
+    labels of the custom actions;
+*   whether the node merges the semantics of its descendants, the boundary of
+    what a screen reader speaks as one element.
+
+`SemanticsDiff` pairs them by role and actions, then by overlap, and compares
+every value exactly; each pair is one finding with a check per value
+(`role`, `state description`, `progress`, `semantics actions`,
+`custom actions`, `merges descendants`), and an aspect without a partner is
+missing or unexpected. They decide, as the affordances do in this comparison.
+A slider whose position a change reads differently is `UNMATCHED` on
+`progress` even when it draws the same.
+
+A capture that asserts no comparison never records them, so a migration and
+every capture taken before them read and compare as before; a capture that has
+them without the assertion is rejected (`IllegalArgumentException`) rather
+than compared as a migration. `ComposeSemanticsCaptureTest` checks the capture
+(a Material 3 `Slider`, a clickable node with a role, a state description, and
+a custom action), and `DiffTest` the diff.
+
 ## Display profiles
 
 A project captures each screen under several display profiles, so that a

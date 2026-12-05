@@ -31,6 +31,7 @@ import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.ProbedState
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.ScreenState
+import com.google.uiverification.aspect.SemanticsAspect
 import com.google.uiverification.aspect.UnverifiedAspect
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -74,7 +75,8 @@ import java.util.IdentityHashMap
  * ([CaptureResult.comparison], checked as the screen check [COMPARISON]), the affordance and
  * content description findings decide instead, as findings of the screen: the same components are
  * on both sides, so they cannot differ for the reasons above (docs/diff.md, "Compose-to-Compose
- * comparisons").
+ * comparisons"). The captures then also hold the Compose semantics of their nodes
+ * ([SemanticsAspect]), which [SemanticsDiff] compares, and which decide too.
  *
  * **Accessibility.** Focus stops built from accessibility snapshots are compared by
  * [AccessibilityDiff], when enabled ([DiffConfig.accessibility]). In strict mode they decide the
@@ -1018,9 +1020,9 @@ object Diff {
   }
 
   /**
-   * The findings of the affordances and the content descriptions of one state: [deciding] when both
-   * captures assert a Compose-to-Compose comparison, and [affordances] and [descriptions], which
-   * are report-only, otherwise.
+   * The findings of the affordances, the content descriptions, and the Compose semantics of one
+   * state: [deciding] when both captures assert a Compose-to-Compose comparison, and [affordances]
+   * and [descriptions], which are report-only, otherwise.
    */
   private class SemanticsFindings(
     val deciding: List<Finding>,
@@ -1035,7 +1037,9 @@ object Diff {
    * descriptions do not decide the verdict"). When both captures assert a Compose-to-Compose
    * comparison ([composeToCompose]), the same components are on both sides, so those differences
    * cannot occur and the findings decide, with the declared exclusions honored as for any finding
-   * that decides (docs/diff.md, "Compose-to-Compose comparisons").
+   * that decides (docs/diff.md, "Compose-to-Compose comparisons"). Only then do the captures have
+   * Compose semantics ([SemanticsAspect]), which are compared too ([SemanticsDiff]); a capture that
+   * has them otherwise is rejected rather than compared as a migration.
    */
   private fun compareSemantics(
     legacy: ScreenState,
@@ -1045,12 +1049,37 @@ object Diff {
   ): SemanticsFindings {
     val affordances = compareAffordances(legacy.aspects, migrated.aspects)
     val descriptions = compareDescriptions(legacy.aspects, migrated.aspects)
+    val legacySemantics = legacy.aspectsOf<SemanticsAspect>()
+    val migratedSemantics = migrated.aspectsOf<SemanticsAspect>()
     return if (composeToCompose) {
-      val deciding = ExclusionDiff.apply(legacy, migrated, exclusions, affordances + descriptions)
+      val semantics = compareComposeSemantics(legacySemantics, migratedSemantics)
+      val deciding =
+        ExclusionDiff.apply(legacy, migrated, exclusions, affordances + descriptions + semantics)
       SemanticsFindings(deciding, emptyList(), emptyList())
     } else {
+      require(legacySemantics.isEmpty() && migratedSemantics.isEmpty()) {
+        "Compose semantics are compared only when both captures assert " +
+          Comparison.COMPOSE_TO_COMPOSE.jsonName
+      }
       SemanticsFindings(emptyList(), affordances, descriptions)
     }
+  }
+
+  /**
+   * Pairs and compares the Compose semantics of one state ([SemanticsDiff]); an aspect left without
+   * a partner is missing or unexpected.
+   */
+  private fun compareComposeSemantics(
+    legacy: List<SemanticsAspect>,
+    migrated: List<SemanticsAspect>,
+  ): List<Finding> {
+    val findings = ArrayList<Finding>()
+    val result = AspectMatcher.match(legacy, migrated, SemanticsDiff::content)
+    for (match in result.matches) {
+      findings += SemanticsDiff.compare(match.legacy, match.migrated)
+    }
+    unpaired(result, emptyList(), emptyList(), findings)
+    return findings
   }
 
   /**
@@ -1110,7 +1139,8 @@ object Diff {
           aspect is ExcludedRegionAspect ||
           aspect is AffordanceAspect ||
           aspect is InkAspect ||
-          aspect is ContentDescriptionAspect -> {}
+          aspect is ContentDescriptionAspect ||
+          aspect is SemanticsAspect -> {}
         else -> throw IllegalArgumentException("No diff for the aspect of node ${aspect.nodeId}")
       }
     }
