@@ -59,7 +59,8 @@ import kotlinx.serialization.json.put
  * - Version 10 (current): records time zone and locales, plus optional `accessibility` and
  *   `selectors` state snapshots, and an optional `comparison` ([CaptureResult.comparison]), added
  *   without a new version: a capture without it reads with `null`, the comparison of every capture
- *   taken before it.
+ *   taken before it. Only a capture that asserts a comparison has `semantics` aspects
+ *   ([SemanticsAspect]), so every capture written before them reads as before.
  *
  * Without those fields, positions cannot be compared across a multi-window screen, the diff cannot
  * tell whether two dumps were taken under the same conditions or which lists hold each aspect, the
@@ -400,6 +401,27 @@ object CaptureJson {
         put("reason", aspect.reason)
         if (aspect.unobservable) put("unobservable", true)
       }
+      is SemanticsAspect -> {
+        put("role", aspect.role)
+        put("stateDescription", aspect.stateDescription)
+        val progress = aspect.progress
+        if (progress == null) {
+          put("progress", JsonNull)
+        } else {
+          put(
+            "progress",
+            buildJsonObject {
+              putFloat("current", progress.current)
+              putFloat("start", progress.start)
+              putFloat("end", progress.end)
+              put("steps", progress.steps)
+            },
+          )
+        }
+        put("actions", buildJsonArray { for (action in aspect.actions) add(action) })
+        put("customActions", buildJsonArray { for (label in aspect.customActions) add(label) })
+        put("mergesDescendants", aspect.mergesDescendants)
+      }
       is ExcludedRegionAspect -> {
         put("declaredBy", aspect.declaredBy.name)
         put("className", aspect.className)
@@ -478,6 +500,7 @@ object CaptureJson {
       is ContentDescriptionAspect -> "contentDescription"
       is UnverifiedAspect -> "unverified"
       is ExcludedRegionAspect -> "excluded"
+      is SemanticsAspect -> "semantics"
       else -> throw IllegalArgumentException("No JSON form for aspect $aspect")
     }
 
@@ -571,8 +594,36 @@ object CaptureJson {
           o.stringOrNull("className"),
           skipFromJson(o.list("skip")),
         )
+      "semantics" ->
+        SemanticsAspect(
+          nodeId,
+          bounds,
+          provenance,
+          role = o.stringOrNull("role"),
+          stateDescription = o.stringOrNull("stateDescription"),
+          progress =
+            o["progress"]
+              ?.takeIf { it !is JsonNull }
+              ?.asObject()
+              ?.let {
+                SemanticsAspect.ProgressRange(
+                  it.float("current"),
+                  it.float("start"),
+                  it.float("end"),
+                  it.int("steps"),
+                )
+              },
+          actions = o.list("actions").map { stringFromJson(it) },
+          customActions = o.list("customActions").map { stringFromJson(it) },
+          mergesDescendants = o.boolean("mergesDescendants"),
+        )
       else -> throw IllegalArgumentException("Unknown aspect kind '$kind'")
     }
+  }
+
+  private fun stringFromJson(value: JsonElement): String {
+    require(value is JsonPrimitive && value.isString) { "Expected a string: $value" }
+    return value.content
   }
 
   private fun declaredByFromJson(name: String): ExcludedRegionAspect.DeclaredBy =

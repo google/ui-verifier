@@ -25,6 +25,7 @@ import com.google.uiverification.aspect.AccessibilitySnapshot
 import com.google.uiverification.aspect.Aspect
 import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.NodeId
@@ -43,6 +44,7 @@ import com.google.uiverification.capture.compose.ComposeContentDescriptionCaptur
 import com.google.uiverification.capture.compose.ComposeImageCapture
 import com.google.uiverification.capture.compose.ComposeNode
 import com.google.uiverification.capture.compose.ComposeSemantics
+import com.google.uiverification.capture.compose.ComposeSemanticsCapture
 import com.google.uiverification.capture.compose.ComposeTextCapture
 import com.google.uiverification.capture.compose.ComposeTraversal
 import com.google.uiverification.capture.compose.LayoutNodeBridge
@@ -322,6 +324,11 @@ object ScreenCapture {
             ?.let { aspects.add(onScreen(it, window)) }
           ComposeContentDescriptionCapture.capture(composeNode, info, hostSemantics)?.let {
             aspects.add(onScreen(it, window))
+          }
+          // Compared only when both captures are of Compose screens (docs/diff.md, "Compose
+          // semantics"), so captured only then.
+          if (extras.comparison == Comparison.COMPOSE_TO_COMPOSE) {
+            ComposeSemanticsCapture.capture(composeNode)?.let { aspects.add(onScreen(it, window)) }
           }
           if (a11yNodes != null && hostSemantics != null) {
             val described = ComposeAffordanceCapture.isDescribed(composeNode, visitedNode.host)

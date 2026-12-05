@@ -148,6 +148,19 @@ class CaptureJsonTest {
   private val description =
     ContentDescriptionAspect(NodeId("0/9"), rect, "view 0/9", "Add to favorites")
   private val unverified = UnverifiedAspect(NodeId("0/3"), rect, "view 0/3", "text is not laid out")
+  private val slider =
+    SemanticsAspect(
+      NodeId("c/12"),
+      rect,
+      "compose c/12",
+      role = "Slider",
+      stateDescription = "40 percent",
+      progress = SemanticsAspect.ProgressRange(0.4f, 0f, 1f, steps = 0),
+      actions = listOf("OnClick", "SetProgress"),
+      customActions = listOf("Reset"),
+      mergesDescendants = true,
+    )
+  private val plainSemantics = SemanticsAspect(NodeId("c/13"), rect, "compose c/13")
   private val unobservablePixels =
     UnverifiedAspect(NodeId("0/11"), rect, "view 0/11", "pixels", unobservable = true)
   private val webRegion =
@@ -202,6 +215,8 @@ class CaptureJsonTest {
           unobservablePixels,
           webRegion,
           markedRegion,
+          slider,
+          plainSemantics,
         ),
         nodes,
       )

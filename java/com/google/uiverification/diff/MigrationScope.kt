@@ -25,6 +25,7 @@ import com.google.uiverification.aspect.HintAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.ScreenState
+import com.google.uiverification.aspect.SemanticsAspect
 import com.google.uiverification.aspect.TextAspect
 import com.google.uiverification.aspect.TextContentAspect
 import com.google.uiverification.aspect.UnverifiedAspect
@@ -113,6 +114,7 @@ internal object MigrationScope {
       is DrawableAspect -> "drawable"
       is AffordanceAspect -> "affordance"
       is ContentDescriptionAspect -> "description"
+      is SemanticsAspect -> "semantics"
       is UnverifiedAspect -> "unverified"
       is ExcludedRegionAspect -> "excluded"
       is FocusStop -> "focusStop"

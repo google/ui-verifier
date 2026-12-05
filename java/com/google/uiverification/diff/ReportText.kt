@@ -28,6 +28,7 @@ import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.NodeOrigin
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.ReportOnly
+import com.google.uiverification.aspect.SemanticsAspect
 import com.google.uiverification.aspect.TextAspect
 import com.google.uiverification.aspect.TextContentAspect
 import com.google.uiverification.aspect.UiAction
@@ -659,6 +660,7 @@ object ReportText {
       is AffordanceAspect ->
         "Affordance(${aspect.actions},${aspect.enabled},${aspect.checked},${aspect.bounds})"
       is ContentDescriptionAspect -> "Description(${aspect.description},${aspect.bounds})"
+      is SemanticsAspect -> "Semantics(${aspect.role},${aspect.actions},${aspect.bounds})"
       is UnverifiedAspect -> "Unverified(${aspect.reason},${aspect.bounds})"
       is ExcludedRegionAspect ->
         "Excluded(${aspect.declaredBy},${aspect.className},${aspect.skip},${aspect.bounds})"
