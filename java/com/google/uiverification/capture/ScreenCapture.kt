@@ -352,6 +352,11 @@ object ScreenCapture {
         accessibility = a11yNodes?.let { AccessibilitySnapshot(it) },
         selectors = selectorEntries?.let { SelectorSnapshot(it) },
       ),
+      // A screen without Compose content cannot be compared as a Compose screen.
+      comparison =
+        extras.comparison?.takeIf { _ ->
+          nodesWithCollections.any { it.origin == NodeOrigin.COMPOSE }
+        },
     )
   }
 

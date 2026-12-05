@@ -21,6 +21,7 @@ import com.google.uiverification.aspect.Aspect
 import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.CaptureWindow
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.ContentDescriptionAspect
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
@@ -192,6 +193,14 @@ object Diff {
 
   /** The screen check of the locales ([CaptureConditions.locales]). */
   const val LOCALES = "locales"
+
+  /**
+   * The screen check of what the captures assert about their comparison
+   * ([CaptureResult.comparison]), present only when either asserts one, after [CONDITIONS]: both
+   * must assert the same, or it is [Verdict.UNVERIFIED] and nothing is compared, as for a condition
+   * (docs/diff.md, "Compose-to-Compose comparisons").
+   */
+  const val COMPARISON = "comparison"
 
   /**
    * The screen checks of the conditions both captures must share for anything to be compared, in
@@ -446,8 +455,9 @@ object Diff {
   }
 
   /**
-   * Compares the conditions of the two captures, one check per condition ([CONDITIONS]); with
-   * [strict], [STRICT_MODE] also needs both captures strict.
+   * Compares the conditions of the two captures, one check per condition ([CONDITIONS], with
+   * [COMPARISON] only when either capture asserts one); with [strict], [STRICT_MODE] also needs
+   * both captures strict.
    */
   private fun compareConditions(
     legacy: CaptureResult,
@@ -476,8 +486,21 @@ object Diff {
       val verdict = if (same && required) Verdict.MATCHED else Verdict.UNVERIFIED
       checks.add(Check(dimension, verdict, legacyValue.toString(), migratedValue.toString()))
     }
+    if (legacy.comparison != null || migrated.comparison != null) {
+      val same = legacy.comparison == migrated.comparison
+      checks.add(
+        Check(
+          COMPARISON,
+          if (same) Verdict.MATCHED else Verdict.UNVERIFIED,
+          describe(legacy.comparison),
+          describe(migrated.comparison),
+        )
+      )
+    }
     return checks
   }
+
+  private fun describe(comparison: Comparison?): String = comparison?.jsonName ?: "not asserted"
 
   /**
    * Compares the number of windows of the two screens, for the report only: a screen whose dialog

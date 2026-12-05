@@ -161,12 +161,15 @@ data class ScreenState(
  * @property state the screen as it is (state A).
  * @property probed the same screen with the emptiness of its text fields flipped, or `null` if it
  *   was not probed (see [ProbedState]).
+ * @property comparison what the capture asserts about the screen it is compared with, or `null` for
+ *   no assertion, the default: a legacy View screen and its Compose migration (see [Comparison]).
  */
 data class CaptureResult(
   val density: Float,
   val conditions: CaptureConditions,
   val state: ScreenState,
   val probed: ProbedState? = null,
+  val comparison: Comparison? = null,
 ) {
   init {
     require(density.isFinite() && density > 0f) { "density must be positive: $density" }
@@ -190,6 +193,29 @@ data class CaptureResult(
 
   /** Returns the aspects of type [T] in state A, in capture order. */
   inline fun <reified T : Aspect> aspectsOf(): List<T> = state.aspectsOf<T>()
+}
+
+/**
+ * What a capture asserts about the comparison it is taken for, so that the diff can apply the rules
+ * that hold only there (docs/diff.md, "Compose-to-Compose comparisons"). The test that takes the
+ * capture asserts it (`ui_verification.comparison`); the capture records it only on a screen that
+ * has Compose content.
+ *
+ * @property jsonName the value in a capture's JSON (`"comparison"`).
+ */
+enum class Comparison(val jsonName: String) {
+  /**
+   * Both captures are of the Compose screens of one app, before and after a change: a regression
+   * check of the same components against themselves, not a View screen against its Compose
+   * migration. The differences that two toolkits make for the same behavior cannot occur, so the
+   * checks that are report-only only because of them decide.
+   */
+  COMPOSE_TO_COMPOSE("compose-to-compose");
+
+  companion object {
+    /** The comparison written as [jsonName], or `null` if there is none. */
+    fun of(jsonName: String): Comparison? = entries.firstOrNull { it.jsonName == jsonName }
+  }
 }
 
 /**

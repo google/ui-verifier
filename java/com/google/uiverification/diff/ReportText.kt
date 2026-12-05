@@ -177,7 +177,7 @@ object ReportText {
     if (!hide) appendReportOnlyFindings(report)
     for (check in report.screenChecks) {
       if (check.verdict == Verdict.MATCHED) continue
-      val note = if (check.dimension in Diff.CONDITIONS) conditionNote(check) else ""
+      val note = if (isCondition(check)) conditionNote(check) else ""
       appendLine("${check.verdict} screen: ${describe(check)}$note")
     }
     if (!hide) {
@@ -617,7 +617,7 @@ object ReportText {
     }
     for (check in report.screenChecks) {
       if (check.verdict == Verdict.MATCHED) continue
-      val note = if (check.dimension in Diff.CONDITIONS) conditionNote(check) else ""
+      val note = if (isCondition(check)) conditionNote(check) else ""
       appendLine("$prefix${check.verdict} screen: ${describe(check)}$note")
     }
     if (!hide) {
@@ -700,8 +700,19 @@ object ReportText {
    * diff needed strict captures.
    */
   private fun conditionNote(check: Check): String =
-    if (check.dimension == Diff.STRICT_MODE && check.legacy == check.migrated) NOT_STRICT
-    else NOT_SAME_CONDITIONS
+    when {
+      check.dimension == Diff.STRICT_MODE && check.legacy == check.migrated -> NOT_STRICT
+      check.dimension == Diff.COMPARISON -> NOT_SAME_COMPARISON
+      else -> NOT_SAME_CONDITIONS
+    }
+
+  /** Whether [check] is one of the screen checks that compare nothing else when they differ. */
+  private fun isCondition(check: Check): Boolean =
+    check.dimension in Diff.CONDITIONS || check.dimension == Diff.COMPARISON
+
+  /** What a line about captures that do not assert the same comparison ends with. */
+  private const val NOT_SAME_COMPARISON =
+    " (the captures do not assert the same comparison; nothing was compared)"
 
   /** What a line about a strict diff of captures not taken in strict mode ends with. */
   private const val NOT_STRICT =

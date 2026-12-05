@@ -26,6 +26,7 @@ import com.google.uiverification.aspect.CaptureConditions
 import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.CaptureWindow
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.GateFacts
@@ -702,6 +703,41 @@ class DiffTest {
         Check(Diff.LOCALES, MATCHED, "ko-KR", "ko-KR"),
       )
       .inOrder()
+  }
+
+  // Compose-to-Compose comparisons.
+
+  /**
+   * A comparison that both captures assert is a matched screen check, one that only one asserts
+   * compares nothing, as a condition that differs does, and none adds no check.
+   */
+  @Test
+  fun comparison_isAScreenCheckOnlyWhenAsserted() {
+    val screen = capture(text("Title", 0f))
+    val asserted = screen.copy(comparison = Comparison.COMPOSE_TO_COMPOSE)
+    val name = Comparison.COMPOSE_TO_COMPOSE.jsonName
+
+    val both = Diff.diff(asserted, asserted)
+    assertThat(both.verdict).isEqualTo(MATCHED)
+    assertThat(both.findings).isNotEmpty()
+    assertThat(both.screenChecks).contains(Check(Diff.COMPARISON, MATCHED, name, name))
+
+    for ((legacy, migrated) in listOf(asserted to screen, screen to asserted)) {
+      val one = Diff.diff(legacy, migrated)
+      val values = listOf(legacy, migrated).map { it.comparison?.jsonName ?: "not asserted" }
+      assertThat(one.verdict).isEqualTo(UNVERIFIED)
+      assertThat(one.findings).isEmpty()
+      assertThat(one.screenChecks)
+        .contains(Check(Diff.COMPARISON, UNVERIFIED, values[0], values[1]))
+      assertThat(ReportText.summary(one))
+        .contains(
+          "UNVERIFIED screen: ${Diff.COMPARISON} ${values[0]} -> ${values[1]} " +
+            "(the captures do not assert the same comparison; nothing was compared)"
+        )
+    }
+
+    val none = Diff.diff(screen, screen)
+    assertThat(none.screenChecks.map { it.dimension }).doesNotContain(Diff.COMPARISON)
   }
 
   // Windows.
