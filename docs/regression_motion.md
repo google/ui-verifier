@@ -50,6 +50,12 @@ is captured and diffed. Implemented: a diff setting lets it decide.
 This supersedes the TODO item "Decide whether held captures can decide on their
 content" for regressions; that item stays open for migrations.
 
+For a regression of a Compose screen, also capture both sides with
+`ui_verification.comparison = compose-to-compose`: the affordances and content
+descriptions then decide on every screen, step, held screen, and frame, since
+the same components are on both sides
+([diff.md: Compose-to-Compose comparisons][compose-to-compose]).
+
 ## Frames while a step settles
 
 `ScreenSettle.settleBounded` already draws every window of the screen on every
@@ -257,4 +263,5 @@ Tests: `MotionEndToEndTest`
 
 Tracked in [TODO.md](TODO.md), "When the oracle is used beyond migrations".
 
+[compose-to-compose]: diff.md#compose-to-compose-comparisons
 [motion-limits]: limitation.md#motion-that-frames-cannot-show

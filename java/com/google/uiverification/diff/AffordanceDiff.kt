@@ -134,17 +134,23 @@ object AffordanceDiff {
     return Finding(legacy, migrated, checks)
   }
 
+  /** The dimension of the check of the actions of an affordance. */
+  const val ACTIONS = "actions"
+
+  /** The dimension of the check of whether the regions of paired affordances overlap. */
+  const val BOUNDS = "bounds"
+
   /** The content [AspectMatcher] pairs affordances by: their actions, in a fixed order. */
   fun content(aspect: AffordanceAspect): String = describe(aspect.actions)
 
   fun compare(legacy: AffordanceAspect, migrated: AffordanceAspect): Finding {
     val checks = ArrayList<Check>()
     val sameActions = legacy.actions == migrated.actions
-    checks += check("actions", sameActions, describe(legacy.actions), describe(migrated.actions))
-    checks += check("enabled", legacy.enabled == migrated.enabled, legacy.enabled, migrated.enabled)
+    checks += check(ACTIONS, sameActions, describe(legacy.actions), describe(migrated.actions))
+    checks += check(ENABLED, legacy.enabled == migrated.enabled, legacy.enabled, migrated.enabled)
     checks +=
       check(
-        "bounds",
+        BOUNDS,
         legacy.bounds overlaps migrated.bounds,
         describe(legacy.bounds),
         describe(migrated.bounds),
