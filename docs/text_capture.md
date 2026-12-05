@@ -651,20 +651,35 @@ the node draws through an offscreen layer, which the color alone cannot tell.
     also takes the opacity of the embedding Compose node.
 *   **Compose.** The opacity of the hosting View times the alpha of every
     graphics layer of the text's node and of its ancestors
-    (`ComposeNode.opacity`). Compose has no API that returns a layer's alpha;
-    it is read from the inspectable values of the `Modifier.graphicsLayer(...)`
-    with parameters that configured the layer, which `Modifier.alpha` is built
-    on (`LayoutNodeBridge.layerAlpha`), as the layer clips are. The layer that
-    the root of a composition places its children with has default values, so
-    an alpha of 1. The alpha of any other layer, one configured by the block
-    form `Modifier.graphicsLayer { alpha = ... }` (which `AnimatedVisibility`
-    fades with) or one that a parent layout places a child with
-    (`placeWithLayer`), cannot be read reliably. The text then declares its
-    opacity unobservable (`TextDimension.OPACITY`) instead of reporting a value
-    that may be wrong. A lazy list places each of its items with such a layer,
-    so the texts of `LazyColumn` and `LazyRow` items have no opacity: on a
-    migrated screen built from lazy lists, almost every text declares it, and
-    only the legacy side reports one.
+    (`ComposeNode.opacity`). Compose has no public API that returns a layer's
+    alpha (`LayoutNodeBridge.layerAlpha`):
+    *   **Compose 1.13 and later.** The alpha of every layer is read from
+        Compose's internal `NodeCoordinator.alpha`, the alpha the layer was
+        last given (or that of its explicit `GraphicsLayer`). That covers the
+        layers configured by the block form `Modifier.graphicsLayer { alpha =
+        ... }` (which `AnimatedVisibility` fades with, and to which the common
+        performance change from `Modifier.alpha(a)` moves) and the layers that
+        a parent layout places a child with (`placeWithLayer`), such as the
+        items of `LazyColumn` and `LazyRow`.
+    *   **Compose 1.11 and 1.12.** That member does not exist. The alpha is
+        read from the inspectable values of the `Modifier.graphicsLayer(...)`
+        with parameters that configured the layer, which `Modifier.alpha` is
+        built on, as the layer clips are. The layer that the root of a
+        composition places its children with has default values, so an alpha
+        of 1. The alpha of any other layer, one configured by the block form
+        or one that a parent layout places a child with, cannot be read
+        reliably. The text then declares its opacity unobservable
+        (`TextDimension.OPACITY`) instead of reporting a value that may be
+        wrong. A lazy list places each of its items with such a layer, so the
+        texts of `LazyColumn` and `LazyRow` items have no opacity: on a
+        migrated screen built from lazy lists, almost every text declares it,
+        and only the legacy side reports one.
+
+    The build compiles the reading for the Compose version it is compiled
+    against
+    ([Gradle build](gradle.md#members-that-only-newer-compose-versions-have)).
+    Whether such a layer cuts its content off is not read on any version
+    ([Limitations][unknown-compose-layers]).
 
 For example, a disabled button whose text is dimmed with `alpha = 0.5f` on the
 View side and with `Modifier.alpha(0.5f)` on the Compose side reports 0.5 on
@@ -706,3 +721,4 @@ D3 is explained in [Limitations](limitation.md#canvas-drawn-content).
 [overview.md P5]: ../overview.md#design-principles
 [overview.md R2]: ../overview.md#r2-give-up-any-dimension-that-cannot-reach-995-diff-accuracy
 [overview.md R3]: ../overview.md#r3-when-in-doubt-optimize-for-the-evaluation-tasks
+[unknown-compose-layers]: limitation.md#compose-layers-whose-settings-cannot-be-read

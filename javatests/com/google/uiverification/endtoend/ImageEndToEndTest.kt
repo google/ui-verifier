@@ -63,6 +63,7 @@ import com.google.android.material.shape.ShapeAppearanceModel
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ImageAspect
+import com.google.uiverification.capture.compose.LayoutNodeBridge
 import com.google.uiverification.diff.Finding
 import com.google.uiverification.diff.ImageDiff
 import com.google.uiverification.diff.Verdict
@@ -271,19 +272,24 @@ open class ImageEndToEndTest {
   }
 
   /**
-   * A layer configured by a block, whose alpha cannot be read, leaves the opacity out of the
-   * comparison: the screen matches on what is read, as a text's does (docs/diff.md, "Opacity").
+   * A layer configured by a block: on Compose 1.13 and later its alpha is read, and the opacities
+   * match. Before, its alpha cannot be read, which leaves the opacity out of the comparison: the
+   * screen matches on what is read, as a text's does (docs/diff.md, "Opacity").
    */
   @Test
-  fun fadedImageView_matchesIconFadedByABlockLayer_withoutAnOpacityCheck() {
+  fun fadedImageView_matchesIconFadedByABlockLayer() {
     e2e.assertMatched(
       legacy = { context -> starView(context).apply { alpha = DISABLED_ALPHA } },
       migrated = { StarIcon(Modifier.graphicsLayer { alpha = DISABLED_ALPHA }) },
       also = { result ->
-        assertImageOpacities(result, DISABLED_ALPHA, null)
-        assertWithMessage(result.summary)
-          .that(result.dimensions(Verdict.MATCHED))
-          .doesNotContain(ImageDiff.OPACITY)
+        val reads = LayoutNodeBridge.readsEveryLayerAlpha
+        assertImageOpacities(result, DISABLED_ALPHA, if (reads) DISABLED_ALPHA else null)
+        val matched = assertWithMessage(result.summary).that(result.dimensions(Verdict.MATCHED))
+        if (reads) {
+          matched.contains(ImageDiff.OPACITY)
+        } else {
+          matched.doesNotContain(ImageDiff.OPACITY)
+        }
       },
     )
   }
@@ -605,7 +611,7 @@ open class ImageEndToEndTest {
     Box(
       Modifier.size(24.dp).drawBehind {
         with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
-      }
+      },
     )
   }
 

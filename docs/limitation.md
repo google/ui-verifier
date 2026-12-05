@@ -336,6 +336,17 @@ its text aspect is reported as unverified with the reason "visibility depends on
 a graphics layer whose offscreen buffer is unknown". A node that lies inside
 the layer is not affected, because the cut would not change it.
 
+The alpha of such a layer, which the opacity of the texts and images in it
+needs, is a different matter. On Compose 1.13 and later the capture reads it
+for every layer, from Compose's internal `NodeCoordinator.alpha` (the alpha the
+layer was last given), so the opacity of a text or an image under a block-form
+layer, under a layer a parent placed it with, or in a lazy list item is
+captured. Before Compose 1.13 it is read only for the layers whose settings are
+read, and the opacity is otherwise unobservable ([text_capture.md][opacity]).
+The alpha alone does not tell whether the layer cuts, so the visibility stays
+unverified as described above on every Compose version: the capture does not
+assume `CompositingStrategy.Auto` for a layer whose strategy it cannot read.
+
 Not covered at all: a `GraphicsLayer` that a modifier records and draws itself
 (`drawWithContent { layer.record { drawContent() }; drawLayer(layer) }`). It is
 not a layer of the layout tree, so the traversal does not see it, and a cut by
@@ -362,8 +373,9 @@ not allowed ([overview.md R4]). The following were tried:
     snapshot state. The alpha the layer was last given would show most such
     changes, but it is private in Compose 1.11 and 1.12
     (`NodeCoordinator.lastLayerAlpha`); the internal `NodeCoordinator.alpha`
-    exists only from Compose 1.13, and the bridge uses only members that every
-    supported version has. In an experiment on Compose at tip of tree, 17
+    exists only from Compose 1.13, where the capture reads it for the opacity,
+    but the other settings the block gives stay unchecked there too. In an
+    experiment on Compose at tip of tree, 17
     screens of Material components and animations (181 aspects) had 18 such
     layers; treating them as unknown changed no aspect, since nothing was drawn
     outside them.
@@ -406,8 +418,7 @@ safe, so the dimension is dropped for the affected nodes ([overview.md R2],
 Only content that extends outside such a layer is affected; for a lazy list
 item, that is content drawn outside the item's bounds. The limitation can be
 removed if Compose exposes a layer's compositing settings, or the layer block
-a layout placed a child with; for the block form of `Modifier.graphicsLayer`,
-also once every supported Compose version has the layer's last alpha.
+a layout placed a child with.
 
 ## Affordances do not decide the verdict
 
@@ -994,8 +1005,9 @@ same.
 Frame sampling ([Regression checks of motion](regression_motion.md)) captures
 the screen at fixed offsets of the virtual clock while a step settles, with the
 same capture as a settled screen. It therefore sees motion only in what that
-capture reads: the position, size, and presence of each element, and the text
-opacity set through `Modifier.graphicsLayer(...)` arguments. Two kinds of
+capture reads: the position, size, and presence of each element, and the
+opacity of texts and images (set through `Modifier.graphicsLayer(...)`
+arguments, or on Compose 1.13 and later through any layer). Two kinds of
 motion stay outside it for good. A project that needs them checks them with
 screenshot tests at fixed frames, next to the verifier.
 
@@ -1010,27 +1022,34 @@ for the reason of the fades below.
 
 #### What is not captured
 
-The alpha of a fade that runs through the block form of a graphics layer:
-`AnimatedVisibility` with `fadeIn` or `fadeOut`, `Crossfade`,
-`Modifier.graphicsLayer { alpha = ... }`, and View alpha drawn into a hardware
-layer that a parent changes. The positions, sizes, and presence of the faded
-elements are captured in every frame; only how transparent they are is not.
+Before Compose 1.13, the alpha of a fade that runs through the block form of a
+graphics layer: `AnimatedVisibility` with `fadeIn` or `fadeOut`, `Crossfade`,
+`Modifier.graphicsLayer { alpha = ... }`. On every Compose version, how such a
+fade shows on what is neither a text nor an image (a background, a border, a
+custom drawing), and View alpha drawn into a hardware layer that a parent
+changes. The positions, sizes, and presence of the faded elements are captured
+in every frame; only how transparent they are is not.
+
+On Compose 1.13 and later, the opacity of the texts and images under such a
+layer is captured in every frame, from the alpha the layer was last given
+(`NodeCoordinator.alpha`, see [Text capture: Opacity][opacity]), so a fade of
+texts or images is seen and a changed fade of them is reported.
 
 #### Why
 
 It is the same case as background, border, and custom `onDraw`: the value
 exists only inside the drawing. A block-form layer keeps its alpha in a lambda
-that runs at draw time; reading it needs Compose internals, which the capture
-does not use (no reflection, [overview.md R4]). Rendering each node to measure
-its alpha is too expensive per frame ([overview.md R5]) and is a pixel check
-([overview.md R2]).
+that runs at draw time; before Compose 1.13, the alpha it last gave the layer
+is private, and reading it would need reflection ([overview.md R4]). Rendering
+each node to measure its alpha is too expensive per frame ([overview.md R5])
+and is a pixel check ([overview.md R2]).
 
 #### Consequence
 
-A fade alone, with nothing moving or appearing, gives frames that are all the
-same, so a step that only fades keeps no frames and a changed fade is not
-reported. A fade combined with a slide or a size change is checked through the
-slide or the size.
+A fade alone of what the capture has no opacity for, with nothing moving or
+appearing, gives frames that are all the same, so a step that only fades keeps
+no frames and a changed fade is not reported. A fade combined with a slide or a
+size change is checked through the slide or the size.
 
 ### Ripples and other RenderThread animations
 
@@ -1362,6 +1381,7 @@ after the cut are not compared on that profile
 [infinite-animations]: regression_motion.md#infinite-animations
 [layer-workaround]: visibility_capture.md#why-layer-detection-is-a-workaround
 [offscreen-layers-compose]: visibility_capture.md#experiment-offscreen-layers-in-compose
+[opacity]: text_capture.md#opacity
 [overview.md P2]: ../overview.md#design-principles
 [overview.md P6]: ../overview.md#design-principles
 [overview.md P7]: ../overview.md#design-principles

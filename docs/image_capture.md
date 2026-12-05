@@ -26,8 +26,9 @@ draw everything with, so the fingerprint is the same for an icon faded with
 `View.setAlpha(0.38f)` or `Modifier.alpha(0.38f)` and for the icon not faded.
 `ImageAspect.opacity` records that alpha: the opacity of the image's node
 (`ViewNode.opacity`, `ComposeNode.opacity`), read as for a text, with the same
-rule when it cannot be read: a Compose layer configured by a block, placed by
-a parent layout, or placed by a lazy list leaves it `null` (see
+rule when it cannot be read: before Compose 1.13, a Compose layer configured by
+a block, placed by a parent layout, or placed by a lazy list leaves it `null`;
+from Compose 1.13 the alpha of every layer is read (see
 [Text capture: Opacity](text_capture.md#opacity)). The diff then compares it
 as style (see [diff: Opacity](diff.md#opacity)). An alpha that the image draws
 with itself, such as the alpha of its tint, is part of its own pixels and of

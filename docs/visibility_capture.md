@@ -518,8 +518,14 @@ Answers:
     again, as Compose does for semantics, but whether the layer still holds
     its result cannot be checked: a block can read a value that is not
     snapshot state, and the alpha the layer was last given, which would show
-    such a change, is private in Compose 1.11 and 1.12. The bridge uses only
-    members that every supported Compose version has. The
+    such a change, is private in Compose 1.11 and 1.12. Compose 1.13 added the
+    internal `NodeCoordinator.alpha`, which the capture reads there for the
+    opacity of the texts and images under every layer
+    ([Text capture: Opacity](text_capture.md#opacity)); it does not make the
+    layer known here, because the alpha alone does not decide the cut (an alpha
+    of 0.5 does not cut under `ModulateAlpha`, and an alpha of 1 cuts under
+    `Offscreen`), and the strategy, blend mode, color filter, and render effect
+    stay private. The capture does not guess `Auto` for them. The
     traversal keeps a second clip for unknown layers. A node whose visible part
     differs with and without that clip is reported with its uncut visible part
     and `ComposeNode.visibilityUnverified`, and its text is reported unverified.

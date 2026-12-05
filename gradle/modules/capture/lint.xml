@@ -18,9 +18,12 @@
  The Coil and Glide adapters are in the source directory of :capture, but
  :capture-coil and :capture-glide compile and lint them, with Coil and Glide on
  the classpath. Without them, lint of :capture resolves their calls wrongly.
+ The two sources of LayoutNodeBridgeCompat declare the same object for two
+ ranges of Compose versions, and :capture compiles only one of them.
 -->
 <lint>
   <issue id="all">
     <ignore regexp="capture/(coil|glide)/" />
+    <ignore regexp="capture/compose/(before_compose_1_13/)?LayoutNodeBridgeCompat\.kt" />
   </issue>
 </lint>

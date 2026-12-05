@@ -38,6 +38,21 @@ val testDirs =
   listOf("capture", "endtoend", "marker", "testing").map { testSrc.resolve(it) } +
     src.resolve("testkit/touchmode")
 
+/**
+ * The source of LayoutNodeBridgeCompat that this build leaves out. Each of its two sources calls
+ * the internal members of Compose UI that one range of Compose versions has, and the build compiles
+ * the one for the Compose version it is compiled against (docs/gradle.md, "Members that only newer
+ * Compose versions have").
+ */
+val composeCompatExclude: String = run {
+  val (major, minor) = libs.versions.compose.get().split('.', '-').take(2).map(String::toInt)
+  if (major > 1 || (major == 1 && minor >= 13)) {
+    "compose/before_compose_1_13/**"
+  } else {
+    "compose/LayoutNodeBridgeCompat.kt"
+  }
+}
+
 android {
   namespace = "com.google.uiverification.capture"
   sourceSets {
@@ -57,12 +72,14 @@ android {
 // The Coil and Glide adapters and their tests are in :capture-coil and
 // :capture-glide, so neither the classes nor the sources jar of :capture has
 // them.
-tasks.withType<KotlinCompile>().configureEach { exclude("coil/**", "glide/**") }
+tasks.withType<KotlinCompile>().configureEach {
+  exclude("coil/**", "glide/**", composeCompatExclude)
+}
 
 tasks
   .withType<Jar>()
   .matching { it.name == "sourceReleaseJar" }
-  .configureEach { exclude("coil/**", "glide/**") }
+  .configureEach { exclude("coil/**", "glide/**", composeCompatExclude) }
 
 /**
  * Writes an R class for each test package other than the namespace, with the resources that its
