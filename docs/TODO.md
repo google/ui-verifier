@@ -911,6 +911,36 @@ sides of the HTML page. The text report (`ReportText`) still names them
     `VerifierCapture(composeRule)` directly today. Offer a `VerifierCaptureRule`
     that owns the compose rule and the defaults.
 
+### Deterministic test-state restoration for interactive dev loops
+
+Whenever an app restarts during development (after a rebuild or a Live Edit
+restart), manually repopulating test data (for example, filling a Wikipedia
+reading list), navigating to the target screen, and driving UI actions into the
+test-ready state can take several minutes per iteration.
+
+*   **When.** When the device capture backend
+    ([device_backend.md](device_backend.md)) is available, or when an
+    interactive dev loop (Live Edit, Android CLI) needs fast state restoration
+    after app restarts.
+*   **How.** Reuse `VerifierSeam`'s structure (`seed()`, `launchIntent()`,
+    `UiTrace` with `UiTarget` selectors, and `AbstractState` hashes) as a saved
+    *scenario* recipe:
+    1.  **Authoring and repair (LLM, once):** an LLM writes a seed routine
+        against the app's own DAO/repository APIs (or a network mock) and a
+        `UiTrace` to reach the target state, and records an app-data snapshot
+        (`/data/data/<pkg>`) plus the `AbstractState` hash after each step.
+    2.  **Replay (deterministic, on every restart):** restore the data snapshot
+        (re-running the seed routine only when the database schema changes),
+        launch the intent, and replay the `UiTrace` with no LLM in the loop.
+        Check each step's `AbstractState` hash; if a code edit changed the
+        screen so a checkpoint mismatches, stop and report the diff (with
+        optional LLM repair) instead of tapping the wrong target.
+*   **What to check.** Replaying the same scenario 10 times on an emulator
+    reaches the same `AbstractState` hash every time; setup on a realistic
+    screen (such as Wikipedia reading lists) drops from minutes to seconds; the
+    same scenario file runs under both the device backend and Robolectric as a
+    regression test.
+
 [material-inventory]: limitation.md#experiment-material-inventory
 [offscreen-layers-compose]: visibility_capture.md#experiment-offscreen-layers-in-compose
 [overview.md R1]: ../overview.md#r1-verify-every-hypothesis-with-a-test-not-with-knowledge
