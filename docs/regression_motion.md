@@ -102,10 +102,16 @@ app animations commonly step by 50 ms.
 ### What it cannot see
 
 Two kinds of motion stay outside it for good, as background, border, and
-custom `onDraw` do: a fade through a graphics layer, and a ripple or another
-RenderThread animation. They change only pixels; screenshot tests at fixed
-frames check them (see
-[Limitations: Motion that frames cannot show][motion-limits]).
+custom `onDraw` do: a fade of what a graphics layer draws other than texts and
+images, and a ripple or another RenderThread animation. They change only
+pixels; screenshot tests at fixed frames check them (see
+[Limitations: Motion that frames cannot show][motion-limits]). A fade of texts
+and images through a graphics layer is seen as their opacity in each frame
+where the layer's alpha can be read: through `Modifier.alpha` or
+`Modifier.graphicsLayer(alpha = ...)` on every Compose version, and through the
+block form `Modifier.graphicsLayer { alpha = ... }` (as `AnimatedVisibility`
+fades) or a layer a parent places with on Compose 1.13 and later
+([Text capture: Opacity](text_capture.md#opacity)).
 Compose animations and `ValueAnimator`-based View animations are driven by the
 clock and are seen. Other limits:
 
@@ -192,8 +198,10 @@ Known limits of this version:
     queries accessibility and may ask for a layout. Both sides of a regression
     get the same, so the comparison holds, but a frame is not exactly what a
     device shows between two vsyncs.
-*   Fades through a graphics layer and ripples are not seen (see "What it
-    cannot see"). Endless View animators run, and the sampling stops at the
+*   Ripples, and fades through a graphics layer of anything but texts and
+    images (or of those too before Compose 1.13, when the layer is configured
+    by a block or placed by a parent), are not seen (see "What it cannot
+    see"). Endless View animators run, and the sampling stops at the
     cap.
 *   An infinite Compose animation runs only until the screen settles (see
     "Infinite animations"), so it moves in the frames of the step it starts in

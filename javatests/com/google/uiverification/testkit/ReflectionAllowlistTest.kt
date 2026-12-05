@@ -38,7 +38,8 @@ import org.junit.runners.JUnit4
  * - Compose internal node classes (`androidx/compose/ui/node/LayoutNode`, `NodeCoordinator`,
  *   `LayoutModifierNodeCoordinator`, `InteroperableComposeUiNode`,
  *   `androidx/compose/ui/node/Owner`) may appear ONLY in `LayoutNodeBridge` (the single P7 Compose
- *   internals bridge, documented in `docs/compose_internals_bridge.md`) and in this test.
+ *   internals bridge, documented in `docs/compose_internals_bridge.md`), in its version-specific
+ *   part `LayoutNodeBridgeCompat`, which the name prefix covers, and in this test.
  */
 @RunWith(JUnit4::class)
 class ReflectionAllowlistTest {
