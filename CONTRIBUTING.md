@@ -23,6 +23,41 @@ use GitHub pull requests for this purpose. Consult
 [GitHub Help](https://help.github.com/articles/about-pull-requests/) for more
 information on using pull requests.
 
+## Design Rules
+
+All changes must follow the [Design Rules in `overview.md`](overview.md#design-rules).
+A pull request that breaks one of them will be rejected:
+
+*   **Verify every hypothesis with a test (R1):** Do not rely on prior
+    knowledge, documentation, or guesswork about how View or Compose behaves.
+    Back every rule or behavior with a real rendering verification test
+    containing both an equivalent View/Compose pair (must report `MATCHED`) and
+    mutants (must report `UNMATCHED`).
+*   **Keep diff accuracy at ≥99.5% (R2):** Only compare a dimension if its diff
+    accuracy reaches at least 99.5%; otherwise drop it instead of comparing it
+    approximately.
+*   **No reflection and no case-by-case hacks (R4):** Do not use
+    `java.lang.reflect` to inspect framework or library internals, and do not
+    classify nodes by string-matching class names. Keep only the narrow
+    exceptions documented in `overview.md` (typed public-API library adapters
+    under R6, explicit project exclusions, and the API 34 test-kit touch-mode
+    proxy).
+*   **Respect the Compose-side performance budget (R5)** and **build library
+    adapters from measured formulas, not redrawing (R6).**
+
+## Git History and Rebasing
+
+This repository keeps a **linear commit history** on `main` (no merge commits).
+
+*   Do not merge `main` into your feature branch (`git merge`).
+*   When updating an open pull request with the latest changes from `main`,
+    rebase your branch onto `origin/main` and force-push your PR branch:
+    ```bash
+    git fetch origin
+    git rebase origin/main
+    git push --force-with-lease
+    ```
+
 ## Before you send a pull request
 
 *   For a bug, open an issue with the two screens (or a small app) that show it,
