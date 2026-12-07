@@ -131,8 +131,10 @@ workspace with the grader's own configuration: pass the configuration
 explicitly, and reject a change that sets `ui.verifier.*` system properties.
 The report records the configuration it used ([Configuration](docs/config.md)).
 
-A ready-to-use agent skill that walks a coding agent through setup, seams,
-traces, and both workflows is in [SKILL.md](SKILL.md).
+A ready-to-use agent skill (using progressive disclosure to keep context small)
+that walks a coding agent through setup, seams, traces, and both workflows is in
+[skills/ui-verifier/SKILL.md](skills/ui-verifier/SKILL.md) (with on-demand
+reference docs under `skills/ui-verifier/references/`).
 
 ## Maintenance
 
