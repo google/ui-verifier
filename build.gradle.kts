@@ -24,6 +24,7 @@ import com.android.build.api.variant.LibraryAndroidComponentsExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
+import org.gradle.plugins.signing.SigningExtension
 
 plugins {
   alias(libs.plugins.android.library) apply false
@@ -49,20 +50,65 @@ subprojects {
   tasks.withType<Test>().configureEach { systemProperties(oracleProperties) }
   tasks.withType<JavaExec>().configureEach { systemProperties(oracleProperties) }
 
-  // The POM of every published artifact names the project and its license.
+  // Every published artifact carries what Maven Central requires: a POM with
+  // the project, license, developers, and source control; a sources jar (set
+  // per module kind below); a javadoc jar; and, when a signing key is given,
+  // a PGP signature of each file. See docs/gradle.md, "Publishing".
   plugins.withId("maven-publish") {
+    // The API documentation is the KDoc in the sources jar and the documents
+    // under docs/, so the javadoc jar that Maven Central asks for only points
+    // there.
+    val javadocJar =
+      tasks.register<Jar>("emptyJavadocJar") {
+        description = "Builds the javadoc jar that Maven Central requires."
+        archiveClassifier.set("javadoc")
+        from(rootProject.file("README.md"))
+      }
     extensions.configure<PublishingExtension> {
       publications.withType<MavenPublication>().configureEach {
+        artifact(javadocJar)
         pom {
           name.set("UI Verification Oracle: ${project.name}")
           description.set(provider { project.description })
+          url.set("https://github.com/google/ui-verifier")
           licenses {
             license {
               name.set("The Apache License, Version 2.0")
               url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
             }
           }
+          developers {
+            developer {
+              id.set("google")
+              name.set("UI Verifier Authors")
+              organization.set("Google LLC")
+              organizationUrl.set("https://github.com/google/ui-verifier")
+            }
+          }
+          scm {
+            url.set("https://github.com/google/ui-verifier")
+            connection.set("scm:git:https://github.com/google/ui-verifier.git")
+            developerConnection.set("scm:git:ssh://git@github.com/google/ui-verifier.git")
+          }
         }
+      }
+      // A local Maven repository that a release uploads to Maven Central as
+      // one bundle (.github/workflows/release.yml).
+      repositories {
+        maven {
+          name = "staging"
+          url = uri(rootProject.layout.buildDirectory.dir("staging-deploy"))
+        }
+      }
+    }
+    // Signs only when a key is given (in a release), so that
+    // publishToMavenLocal works without one.
+    val signingKey = providers.environmentVariable("SIGNING_KEY").orNull
+    if (!signingKey.isNullOrEmpty()) {
+      apply(plugin = "signing")
+      extensions.configure<SigningExtension> {
+        useInMemoryPgpKeys(signingKey, providers.environmentVariable("SIGNING_PASSWORD").orNull)
+        sign(extensions.getByType<PublishingExtension>().publications)
       }
     }
   }

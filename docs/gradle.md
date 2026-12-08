@@ -126,7 +126,6 @@ gradle :seamlint:test           # JVM tests of seamlint/
 gradle test                     # all tests, with Robolectric
 gradle check                    # all tests, and Android lint
 gradle :core:equivalenceMatcher --args="--reference <dir> --candidate <dir>"
-gradle :core:fileDiff --args="--legacy <dir> --migrated <dir>"  # compatible alias
 gradle :core:mergeCaptures --args="<dir>..."
 gradle :core:legacyReplays --args="<replay1> <replay2> <baseline>"
 gradle :seamlint:seamLint --args="--seam <file> --reference <dir>"
@@ -137,6 +136,38 @@ example, `com.google.uiverification:testkit:0.1.0-SNAPSHOT`.
 
 Every artifact is compiled for Java 17 and its POM names the Apache License
 2.0.
+
+## Publishing
+
+Every artifact carries what Maven Central requires: a POM with the project,
+license, developers, and source control, a sources jar, a javadoc jar (which
+points to the KDoc in the sources jar and to `docs/`), and, in a release, a PGP
+signature of each file. `build.gradle.kts` sets these for all modules and adds
+a local `staging` repository under `build/staging-deploy`:
+
+```shell
+gradle publishAllPublicationsToStagingRepository -PVERSION_NAME=0.1.0
+python3 scripts/check_maven_bundle.py build/staging-deploy
+```
+
+The build signs only when the `SIGNING_KEY` environment variable holds an
+ASCII-armored PGP private key (and `SIGNING_PASSWORD` its passphrase), so
+`publishToMavenLocal` needs no key.
+
+A release is a tag `v<version>`, such as `v0.1.0`.
+`.github/workflows/release.yml` builds and signs every artifact at that
+version, checks the bundle with `scripts/check_maven_bundle.py
+--expect-signatures`, and uploads it to the Central Portal as a deployment that
+a maintainer releases by hand on
+<https://central.sonatype.com/publishing/deployments>. It needs these
+repository secrets: `CENTRAL_PORTAL_USERNAME` and `CENTRAL_PORTAL_PASSWORD` (a
+Central Portal user token with publishing rights to the
+`com.google.uiverification` namespace), `SIGNING_KEY`, and `SIGNING_PASSWORD`.
+The public key of `SIGNING_KEY` must be on a public key server.
+
+`.github/workflows/ci.yml` runs the tests of every module on each push to
+`main` and each pull request, and checks the staged artifacts without
+signatures.
 
 ## Tests
 
