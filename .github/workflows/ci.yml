@@ -94,6 +94,8 @@ jobs:
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
       - name: Stage the artifacts
-        run: gradle publishAllPublicationsToStagingRepository
+        # A release version, as in release.yml: Maven Central takes no
+        # snapshots, and a snapshot's files carry a timestamp instead.
+        run: gradle publishAllPublicationsToStagingRepository -PVERSION_NAME=0.0.0-ci
       - name: Check the Maven Central requirements
         run: python3 scripts/check_maven_bundle.py build/staging-deploy

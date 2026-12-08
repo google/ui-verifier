@@ -53,6 +53,11 @@ def check_version_dir(version_dir, expect_signatures):
   problems = []
   artifact_id = version_dir.parent.name
   version = version_dir.name
+  if version.endswith("-SNAPSHOT"):
+    return [
+        f"{version_dir}: Maven Central takes no snapshots; stage a release"
+        " version with -PVERSION_NAME=<version>"
+    ]
   base = f"{artifact_id}-{version}"
   poms = list(version_dir.glob(f"{base}.pom"))
   if not poms:

@@ -75,6 +75,11 @@ afterEvaluate {
       for (name in defaultSizeTests) {
         excludeTestsMatching(name)
       }
+      // Capture tests nested in VerifierCaptureFilesTest are fixtures that it
+      // only constructs: they inherit @Test capture() but have no Robolectric
+      // runner. Bazel runs only the test_class of each target; Gradle would run
+      // every class with a @Test method.
+      excludeTestsMatching("com.google.uiverification.testkit.VerifierCaptureFilesTest$*")
     }
   }
   // Not a unit test task of the variant, so unitTests.all above does not apply.
