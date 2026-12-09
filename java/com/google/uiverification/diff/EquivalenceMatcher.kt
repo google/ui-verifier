@@ -236,7 +236,9 @@ object EquivalenceMatcher {
    * not compared, then the verdicts.
    */
   fun details(report: EquivalenceReport): String =
-    ReportText.hidingUngraded(report.config) { detailsText(report) }
+    ReportText.withSideLabels(ReportText.isComposeToCompose(report)) {
+      ReportText.hidingUngraded(report.config) { detailsText(report) }
+    }
 
   private fun detailsText(report: EquivalenceReport): String = buildString {
     val hide = report.config.hideUngraded

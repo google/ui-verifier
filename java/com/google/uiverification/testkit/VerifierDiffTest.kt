@@ -17,6 +17,9 @@
 package com.google.uiverification.testkit
 
 import com.google.uiverification.aspect.CaptureFiles
+import com.google.uiverification.aspect.Comparison
+import com.google.uiverification.aspect.DisplayProfile
+import com.google.uiverification.aspect.ProfileCaptures
 import com.google.uiverification.diff.DiffConfig
 import com.google.uiverification.diff.EquivalenceMatcher
 import com.google.uiverification.diff.EquivalenceReport
@@ -54,8 +57,8 @@ abstract class VerifierDiffTest {
   open fun migratedDirectory(): File = File(property(MIGRATED_DIRECTORY_PROPERTY))
 
   /**
-   * Whether to compare in strict mode: the system property `ui_verification.strict` is `true`
-   * ([VerifierCaptureTest.STRICT_PROPERTY]). The captures must then be strict too.
+   * Whether to compare in strict mode: the system property `ui_verification.strict` is `true` (
+   * [VerifierCaptureTest.STRICT_PROPERTY]). The captures must then be strict too.
    */
   open fun strict(): Boolean = System.getProperty(VerifierCaptureTest.STRICT_PROPERTY) == "true"
 
@@ -99,16 +102,24 @@ abstract class VerifierDiffTest {
     file?.writeText(text + "\n")
     logger.info(text)
     htmlFile()?.let { page ->
+      val legacyCaptures = CaptureFiles.read(legacy)
+      val migratedCaptures = CaptureFiles.read(migrated)
+      val labels =
+        if (isComposeToCompose(legacyCaptures) && isComposeToCompose(migratedCaptures)) {
+          Pair("base", "fixed")
+        } else {
+          Pair("legacy", "migrated")
+        }
       page.absoluteFile.parentFile?.mkdirs()
       page.writeText(
         ScreenshotReport.html(
           report,
-          CaptureFiles.read(legacy),
-          CaptureFiles.read(migrated),
+          legacyCaptures,
+          migratedCaptures,
           legacy,
           migrated,
           page,
-          Pair("legacy", "migrated"),
+          labels,
         )
       )
       logger.info("screenshot page: ${page.path}")
@@ -124,6 +135,15 @@ abstract class VerifierDiffTest {
 
   private fun property(name: String): String =
     checkNotNull(System.getProperty(name)) { "Set -D$name=<dir>" }
+
+  private fun isComposeToCompose(captures: Map<DisplayProfile, ProfileCaptures>): Boolean =
+    captures.values.any { profile ->
+      profile.screen.comparison == Comparison.COMPOSE_TO_COMPOSE ||
+        profile.traces.any { trace ->
+          trace.initial.comparison == Comparison.COMPOSE_TO_COMPOSE ||
+            trace.steps.any { it.settled?.comparison == Comparison.COMPOSE_TO_COMPOSE }
+        }
+    }
 
   companion object {
     private val logger = Logger.getLogger(VerifierDiffTest::class.java.name)

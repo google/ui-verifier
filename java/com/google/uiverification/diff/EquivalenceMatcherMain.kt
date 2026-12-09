@@ -186,8 +186,7 @@ object EquivalenceMatcherMain {
     coverageJson = coverageJson?.let(CliPaths::resolve)
     html = html?.let(CliPaths::resolve)
     val htmlLabels =
-      explicitHtmlLabels
-        ?: if (usedReferenceFlags) Pair("reference", "candidate") else Pair("legacy", "migrated")
+      explicitHtmlLabels ?: if (usedReferenceFlags) Pair("reference", "candidate") else null
     val report =
       try {
         var config = DiffConfig.load(System.getProperties())
@@ -235,7 +234,7 @@ object EquivalenceMatcherMain {
     candidate: String,
     reportFile: String?,
     html: String?,
-    htmlLabels: Pair<String, String>,
+    htmlLabels: Pair<String, String>?,
     coverageJson: String?,
     out: PrintStream,
   ) {
@@ -253,6 +252,10 @@ object EquivalenceMatcherMain {
     if (html != null) {
       val referenceCaptures = CaptureFiles.read(File(reference))
       val candidateCaptures = CaptureFiles.read(File(candidate))
+      val resolvedLabels =
+        htmlLabels
+          ?: if (ReportText.isComposeToCompose(report)) Pair("base", "fixed")
+          else Pair("legacy", "migrated")
       val page = File(html)
       page.absoluteFile.parentFile?.mkdirs()
       page.writeText(
@@ -263,7 +266,7 @@ object EquivalenceMatcherMain {
           File(reference),
           File(candidate),
           page,
-          htmlLabels,
+          resolvedLabels,
         )
       )
     }

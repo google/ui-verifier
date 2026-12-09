@@ -44,7 +44,11 @@ is captured and diffed. Implemented: a diff setting lets it decide.
     whose held findings do not match, and an unverified one when only one side
     held the gesture; style findings stay report-only as on settled screens.
 *   Use `strict` for a regression (the same toolkit on both sides), `report`
-    for a migration. The configuration lines of the report name the setting.
+    for a migration. The configuration lines of the report name the setting,
+    and when a strict channel (`held`, `frames`, `accessibility`, or
+    `test_selectors`) compared 0 items in the run, the compact summary prints a
+    `note:` line naming the vacuous channel (for example
+    `note: held (strict) compared 0 held screens`).
 *   No capture change.
 
 This supersedes the TODO item "Decide whether held captures can decide on their

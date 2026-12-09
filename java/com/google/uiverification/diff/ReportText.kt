@@ -18,6 +18,7 @@ package com.google.uiverification.diff
 
 import com.google.uiverification.aspect.AffordanceAspect
 import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.ContentDescriptionAspect
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
@@ -63,6 +64,48 @@ object ReportText {
    * [DiffConfig.hideUngraded]), or `null` when they do not.
    */
   private val hiding = ThreadLocal<DiffConfig?>()
+
+  /** Side labels for the report being written (`base`/`fixed` in compose-to-compose). */
+  private val sideLabels = ThreadLocal<Pair<String, String>?>()
+
+  internal fun <T> withSideLabels(composeToCompose: Boolean, write: () -> T): T {
+    val was = sideLabels.get()
+    if (was == null && composeToCompose) sideLabels.set(Pair("base", "fixed"))
+    try {
+      return write()
+    } finally {
+      sideLabels.set(was)
+    }
+  }
+
+  private val leftLabel: String
+    get() = sideLabels.get()?.first ?: "legacy"
+
+  private val rightLabel: String
+    get() = sideLabels.get()?.second ?: "migrated"
+
+  internal fun isComposeToCompose(report: DiffReport): Boolean =
+    report.screenChecks.any {
+      it.dimension == Diff.COMPARISON &&
+        it.verdict == Verdict.MATCHED &&
+        it.legacy == Comparison.COMPOSE_TO_COMPOSE.jsonName
+    }
+
+  internal fun isComposeToCompose(report: TraceDiffReport): Boolean =
+    isComposeToCompose(report.initialReport) ||
+      report.steps.any { step -> step.settledReport?.let(::isComposeToCompose) == true }
+
+  internal fun isComposeToCompose(report: EquivalenceReport): Boolean {
+    for (screen in report.screens.reports.values) {
+      if (isComposeToCompose(screen)) return true
+    }
+    for (suite in report.traces.values) {
+      for (trace in suite.reports) {
+        if (isComposeToCompose(trace)) return true
+      }
+    }
+    return false
+  }
 
   /**
    * Runs [write] with the ungraded findings left out of every report it writes when
@@ -153,13 +196,15 @@ object ReportText {
    * region, which was ignored.
    */
   fun summary(report: DiffReport): String =
-    hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    withSideLabels(isComposeToCompose(report)) {
+      hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    }
 
   private fun StringBuilder.appendSummary(report: DiffReport) {
     appendExclusions("", report.exclusions)
     appendExclusions("probed: ", report.probedExclusions)
-    val descriptions = Descriptions(report.descriptions)
-    val probedDescriptions = Descriptions(report.probedDescriptions)
+    val descriptions = Descriptions(report.descriptions + report.findings)
+    val probedDescriptions = Descriptions(report.probedDescriptions + report.probedFindings)
     val style = StringBuilder()
     for (finding in report.findings) appendFinding("", finding, descriptions, style)
     for (finding in report.probedFindings) {
@@ -340,21 +385,24 @@ object ReportText {
    * [summary] writes it; then one line per profile that was not compared, which says why; then the
    * verdict over all profiles.
    */
-  fun summary(report: ProfileReport): String = buildString {
-    for ((profile, profileReport) in report.reports) {
-      appendLine("== ${profile.name} ==")
-      appendLine(summary(profileReport))
+  fun summary(report: ProfileReport): String =
+    withSideLabels(report.reports.values.any(::isComposeToCompose)) {
+      buildString {
+        for ((profile, profileReport) in report.reports) {
+          appendLine("== ${profile.name} ==")
+          appendLine(summary(profileReport))
+        }
+        for (check in report.checks) {
+          if (check.verdict == Verdict.MATCHED) continue
+          appendLine(
+            "${check.verdict} ${check.dimension}: ${check.legacy} -> ${check.migrated}" +
+              NOT_COMPARED_PROFILE
+          )
+        }
+        append("profiles: ${report.developerVerdict}")
+        append(styleSuffix(report.verdict(Category.STYLE)))
+      }
     }
-    for (check in report.checks) {
-      if (check.verdict == Verdict.MATCHED) continue
-      appendLine(
-        "${check.verdict} ${check.dimension}: ${check.legacy} -> ${check.migrated}" +
-          NOT_COMPARED_PROFILE
-      )
-    }
-    append("profiles: ${report.developerVerdict}")
-    append(styleSuffix(report.verdict(Category.STYLE)))
-  }
 
   /**
    * Returns a human-readable summary of a [TraceDiffReport]. Why the comparison stopped (
@@ -367,7 +415,9 @@ object ReportText {
    * connections, with the prefix `report-only: `.
    */
   fun summary(report: TraceDiffReport): String =
-    hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    withSideLabels(isComposeToCompose(report.initialReport)) {
+      hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    }
 
   private fun StringBuilder.appendSummary(report: TraceDiffReport) {
     appendLine("=== trace: ${report.name} ===")
@@ -428,7 +478,7 @@ object ReportText {
         )
       } else {
         val compared = Verdict.developer(step::comparedVerdict)
-        appendLine("step ${step.index}: report-only, after step $after$UNRUN ($compared)")
+        appendLine("step ${step.index}: report-only, after step $after${unrunSuffix()} ($compared)")
       }
     }
     append("trace ${report.name}: ${report.developerVerdict}")
@@ -446,31 +496,36 @@ object ReportText {
    * trace that ran on one side only, so that none is missed; then the pruned traces; then the
    * summary of each trace, and the verdict of the suite.
    */
-  fun summary(report: TraceSuiteReport): String = buildString {
-    for (trace in report.reports) {
-      val stop = trace.stop ?: continue
-      append("${trace.name}: ")
-      val stopStep = trace.steps.lastOrNull()?.takeIf { it.index == stop.stepIndex }
-      appendStop(stop, null, stopStep)
+  fun summary(report: TraceSuiteReport): String =
+    withSideLabels(report.reports.any(::isComposeToCompose)) {
+      buildString {
+        for (trace in report.reports) {
+          val stop = trace.stop ?: continue
+          append("${trace.name}: ")
+          val stopStep = trace.steps.lastOrNull()?.takeIf { it.index == stop.stepIndex }
+          appendStop(stop, null, stopStep)
+        }
+        for (check in report.unpaired) {
+          appendLine(
+            "${check.verdict} ${TraceDiff.TRACE_PAIR}: " +
+              "${check.legacy ?: "(none)"} -> ${check.migrated ?: "(none)"} " +
+              "(the trace ran on one side only; it was not compared)"
+          )
+        }
+        if (report.pruned.isNotEmpty()) {
+          appendLine(
+            "pruned (a prefix of another trace, not run): ${report.pruned.joinToString(", ")}"
+          )
+        }
+        for (trace in report.reports) appendLine(summary(trace))
+        append("traces: ${report.developerVerdict}")
+        append(" (behavior: ${report.verdict(Category.BEHAVIOR)}")
+        append("; component: ${report.verdict(Category.COMPONENT)}")
+        report.reports.firstOrNull()?.let { append(strictSuffix(it.config, report::verdict)) }
+        append(')')
+        append(styleSuffix(report.verdict(Category.STYLE)))
+      }
     }
-    for (check in report.unpaired) {
-      appendLine(
-        "${check.verdict} ${TraceDiff.TRACE_PAIR}: " +
-          "${check.legacy ?: "(none)"} -> ${check.migrated ?: "(none)"} " +
-          "(the trace ran on one side only; it was not compared)"
-      )
-    }
-    if (report.pruned.isNotEmpty()) {
-      appendLine("pruned (a prefix of another trace, not run): ${report.pruned.joinToString(", ")}")
-    }
-    for (trace in report.reports) appendLine(summary(trace))
-    append("traces: ${report.developerVerdict}")
-    append(" (behavior: ${report.verdict(Category.BEHAVIOR)}")
-    append("; component: ${report.verdict(Category.COMPONENT)}")
-    report.reports.firstOrNull()?.let { append(strictSuffix(it.config, report::verdict)) }
-    append(')')
-    append(styleSuffix(report.verdict(Category.STYLE)))
-  }
 
   /** Appends one line per pair of [exclusions], each after [prefix]. */
   private fun StringBuilder.appendExclusions(prefix: String, exclusions: List<ExclusionPair>) {
@@ -484,14 +539,16 @@ object ReportText {
     return when {
       l != null && m != null ->
         if (pair.honored) {
-          "excluded (${categories(pair.skipped)}): legacy ${describe(l)} / migrated ${describe(m)}"
+          "excluded (${categories(pair.skipped)}): " +
+            "$leftLabel ${describe(l)} / $rightLabel ${describe(m)}"
         } else {
-          "$NOT_HONORED (no category in common): legacy ${skipped(l)} / migrated ${skipped(m)}"
+          "$NOT_HONORED (no category in common): " +
+            "$leftLabel ${skipped(l)} / $rightLabel ${skipped(m)}"
         }
-      l != null && pair.ignored -> "$IGNORED: legacy ${skipped(l)}"
-      l != null -> "$NOT_HONORED (declared on one screen only): legacy ${skipped(l)}"
-      m != null && pair.ignored -> "$IGNORED: migrated ${skipped(m)}"
-      m != null -> "$NOT_HONORED (declared on one screen only): migrated ${skipped(m)}"
+      l != null && pair.ignored -> "$IGNORED: $leftLabel ${skipped(l)}"
+      l != null -> "$NOT_HONORED (declared on one screen only): $leftLabel ${skipped(l)}"
+      m != null && pair.ignored -> "$IGNORED: $rightLabel ${skipped(m)}"
+      m != null -> "$NOT_HONORED (declared on one screen only): $rightLabel ${skipped(m)}"
       else -> error("An exclusion pair has at least one region")
     }
   }
@@ -658,7 +715,9 @@ object ReportText {
       is AffordanceAspect ->
         "Affordance(${aspect.actions},${aspect.enabled},${aspect.checked},${aspect.bounds})"
       is ContentDescriptionAspect -> "Description(${aspect.description},${aspect.bounds})"
-      is SemanticsAspect -> "Semantics(${aspect.role},${aspect.actions},${aspect.bounds})"
+      is SemanticsAspect ->
+        "Semantics(${aspect.role},${aspect.stateDescription},${aspect.progress}," +
+          "${aspect.actions},${aspect.customActions},${aspect.mergesDescendants},${aspect.bounds})"
       is UnverifiedAspect -> "Unverified(${aspect.reason},${aspect.bounds})"
       is ExcludedRegionAspect ->
         "Excluded(${aspect.declaredBy},${aspect.className},${aspect.skip},${aspect.bounds})"
@@ -680,11 +739,12 @@ object ReportText {
   /** The prefix of a line about a finding that does not decide the verdict. */
   private const val REPORT_ONLY_PREFIX = "$REPORT_ONLY: "
 
-  /** Why the findings of a step after a step that the migrated app did not run decide nothing. */
-  private const val UNRUN = ", which the migrated app did not run"
+  /** Why the findings of a step after a step that the right app did not run decide nothing. */
+  private fun unrunSuffix(): String = ", which the $rightLabel app did not run"
 
   /** The prefix of each finding of a step after [step], which the migrated app did not run. */
-  private fun afterUnrunPrefix(step: Int): String = "report-only (after step $step$UNRUN): "
+  private fun afterUnrunPrefix(step: Int): String =
+    "report-only (after step $step${unrunSuffix()}): "
 
   /**
    * The prefix of a finding that is unverified only, outside the migration on both screens (
@@ -797,10 +857,10 @@ object ReportText {
     val migrated = finding.migrated
     return when {
       legacy != null && migrated != null ->
-        "legacy ${name(legacy, descriptions.legacy)} / " +
-          "migrated ${name(migrated, descriptions.migrated)}"
-      legacy != null -> "legacy ${name(legacy, descriptions.legacy)}"
-      migrated != null -> "migrated ${name(migrated, descriptions.migrated)}"
+        "$leftLabel ${name(legacy, descriptions.legacy)} / " +
+          "$rightLabel ${name(migrated, descriptions.migrated)}"
+      legacy != null -> "$leftLabel ${name(legacy, descriptions.legacy)}"
+      migrated != null -> "$rightLabel ${name(migrated, descriptions.migrated)}"
       else -> error("A Finding must name at least one aspect")
     }
   }
@@ -814,8 +874,17 @@ object ReportText {
       is FocusStop -> "${aspect.provenance} [${aspect.root.provenance}]"
       is ImageAspect -> "${aspect.provenance} (${image(aspect, descriptions[aspect.nodeId])})"
       is DrawableAspect -> "${aspect.provenance} (${drawable(aspect, descriptions[aspect.nodeId])})"
+      is SemanticsAspect -> "${aspect.provenance} (${semantics(aspect)})"
       else -> aspect.provenance
     }
+
+  private fun semantics(aspect: SemanticsAspect): String = buildString {
+    append("semantics")
+    if (aspect.role != null) append(" ${aspect.role}")
+    if (aspect.stateDescription != null) append(" state=\"${aspect.stateDescription}\"")
+    if (aspect.actions.isNotEmpty()) append(" ${aspect.actions}")
+    if (aspect.customActions.isNotEmpty()) append(" custom=${aspect.customActions}")
+  }
 
   /**
    * Describes [drawable] so that a person can find it: its bounds and the content [description] of
@@ -865,7 +934,10 @@ object ReportText {
     report: EquivalenceReport,
     reportFile: String? = null,
     limit: Int = COMPACT_LIMIT,
-  ): String = hidingUngraded(report.config) { compactText(report, reportFile, limit) }
+  ): String =
+    withSideLabels(isComposeToCompose(report)) {
+      hidingUngraded(report.config) { compactText(report, reportFile, limit) }
+    }
 
   private fun compactText(report: EquivalenceReport, reportFile: String?, limit: Int): String {
     val collector = CompactCollector()
@@ -923,12 +995,159 @@ object ReportText {
           }
         appendLine("style: ${report.styleVerdict} (does not decide): $findings in $places$lookNote")
       }
+      for (note in vacuousStrictChannelNotes(report)) appendLine("note: $note")
       // Coverage decides nothing, but a partial exploration must not read as a full one.
       for ((profile, coverage) in report.coverage) {
         for (note in coverage.notes) appendLine("coverage note (${profile.name}): $note")
       }
       append(COMPACT_FOOTER)
     }
+  }
+
+  /**
+   * Notes for strict channels that compared 0 items in [report] (for example `held=strict` when no
+   * trace held a gesture), so a reviewer can tell a vacuous strict check from an exercised one.
+   * Channels that already failed (for example `UNVERIFIED` because capture data was missing) are
+   * not flagged as vacuous.
+   */
+  private fun vacuousStrictChannelNotes(report: EquivalenceReport): List<String> {
+    val notes = ArrayList<String>()
+    if (report.config.held == DiffConfig.Mode.STRICT) {
+      var heldCount = 0
+      var heldFailed = false
+      for (suite in report.traces.values) {
+        for (trace in suite.reports) {
+          for (step in trace.steps) {
+            if (step.heldReport != null) heldCount++
+            if (
+              step.checks.any {
+                it.dimension == TraceDiff.HELD_SCREEN && it.verdict != Verdict.MATCHED
+              }
+            ) {
+              heldFailed = true
+            }
+          }
+        }
+      }
+      if (heldCount == 0 && !heldFailed) notes += "held (strict) compared 0 held screens"
+    }
+    if (report.config.frames == DiffConfig.Mode.STRICT) {
+      var frameCount = 0
+      for ((profile, steps) in report.motion) {
+        val unrunAt =
+          report.traces[profile]?.reports.orEmpty().associate { trace ->
+            trace.name to trace.steps.firstNotNullOfOrNull { it.afterUnrunStep }
+          }
+        for (step in steps) {
+          val unrun = unrunAt[step.trace]
+          if (unrun != null && step.step >= unrun) continue
+          frameCount += step.frames.size
+        }
+      }
+      if (frameCount == 0) notes += "frames (strict) compared 0 frames"
+    }
+    if (report.config.accessibility == DiffConfig.Mode.STRICT) {
+      var a11yCount = 0
+      var a11yFailed = report.verdict(Category.ACCESSIBILITY) != Verdict.MATCHED
+      for (screen in report.screens.reports.values) {
+        a11yCount += screen.accessibility.size + screen.probedAccessibility.size
+        if (
+          screen.screenChecks.any {
+            it.category == Category.ACCESSIBILITY && it.verdict != Verdict.MATCHED
+          }
+        ) {
+          a11yFailed = true
+        }
+      }
+      for (suite in report.traces.values) {
+        for (trace in suite.reports) {
+          a11yCount +=
+            trace.initialReport.accessibility.size + trace.initialReport.probedAccessibility.size
+          if (
+            trace.initialReport.screenChecks.any {
+              it.category == Category.ACCESSIBILITY && it.verdict != Verdict.MATCHED
+            }
+          ) {
+            a11yFailed = true
+          }
+          for (step in trace.steps) {
+            val h = step.heldReport
+            if (h != null) {
+              a11yCount += h.accessibility.size + h.probedAccessibility.size
+              if (
+                h.screenChecks.any {
+                  it.category == Category.ACCESSIBILITY && it.verdict != Verdict.MATCHED
+                }
+              ) {
+                a11yFailed = true
+              }
+            }
+            val s = step.settledReport ?: continue
+            a11yCount += s.accessibility.size + s.probedAccessibility.size
+            if (
+              s.screenChecks.any {
+                it.category == Category.ACCESSIBILITY && it.verdict != Verdict.MATCHED
+              }
+            ) {
+              a11yFailed = true
+            }
+          }
+        }
+      }
+      if (a11yCount == 0 && !a11yFailed) notes += "accessibility (strict) compared 0 stops"
+    }
+    if (report.config.testSelectors == DiffConfig.Mode.STRICT) {
+      var selectorCount = 0
+      var selectorFailed = report.verdict(Category.TEST_SELECTOR) != Verdict.MATCHED
+      for (screen in report.screens.reports.values) {
+        selectorCount += screen.selectors.size
+        if (
+          screen.screenChecks.any {
+            it.category == Category.TEST_SELECTOR && it.verdict != Verdict.MATCHED
+          }
+        ) {
+          selectorFailed = true
+        }
+      }
+      for (suite in report.traces.values) {
+        for (trace in suite.reports) {
+          selectorCount += trace.initialReport.selectors.size
+          if (
+            trace.initialReport.screenChecks.any {
+              it.category == Category.TEST_SELECTOR && it.verdict != Verdict.MATCHED
+            }
+          ) {
+            selectorFailed = true
+          }
+          for (step in trace.steps) {
+            val h = step.heldReport
+            if (h != null) {
+              selectorCount += h.selectors.size
+              if (
+                h.screenChecks.any {
+                  it.category == Category.TEST_SELECTOR && it.verdict != Verdict.MATCHED
+                }
+              ) {
+                selectorFailed = true
+              }
+            }
+            val s = step.settledReport ?: continue
+            selectorCount += s.selectors.size
+            if (
+              s.screenChecks.any {
+                it.category == Category.TEST_SELECTOR && it.verdict != Verdict.MATCHED
+              }
+            ) {
+              selectorFailed = true
+            }
+          }
+        }
+      }
+      if (selectorCount == 0 && !selectorFailed) {
+        notes += "test selectors (strict) compared 0 selectors"
+      }
+    }
+    return notes
   }
 
   /** The size that [compact] keeps its finding lines under, in characters. */
@@ -1046,11 +1265,11 @@ object ReportText {
 
     /** The deciding findings and screen checks of one diff that are not matched. */
     fun diff(report: DiffReport, profile: String, place: String) {
-      val descriptions = Descriptions(report.descriptions)
+      val descriptions = Descriptions(report.descriptions + report.findings)
       for (finding in report.findings + report.states + report.accessibility + report.selectors) {
         finding("", finding, descriptions, profile, place)
       }
-      val probedDescriptions = Descriptions(report.probedDescriptions)
+      val probedDescriptions = Descriptions(report.probedDescriptions + report.probedFindings)
       for (finding in report.probedFindings + report.probedStates + report.probedAccessibility) {
         finding("probed: ", finding, probedDescriptions, profile, place)
       }
@@ -1186,7 +1405,7 @@ object ReportText {
           val unmatched =
             afterUnrun.count { Verdict.developer(it::comparedVerdict) == Verdict.UNMATCHED }
           val text =
-            "${plural(afterUnrun.size, "later step")} report-only after step $unrunAt$UNRUN, " +
+            "${plural(afterUnrun.size, "later step")} report-only after step $unrunAt${unrunSuffix()}, " +
               "$unmatched of them UNMATCHED"
           add(Category.BEHAVIOR, Verdict.UNVERIFIED, text, profile, trace.name)
         }
