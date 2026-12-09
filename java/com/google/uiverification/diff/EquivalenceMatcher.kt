@@ -28,10 +28,10 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * Matches the capture files ([CaptureFiles]) of a reference app (the legacy app of a migration, or
  * the base of a regression check) with those of a candidate app, without either app: the aspects of
- * each screen are paired many to many and compared ([ProfileDiff]), so are the traces
- * ([TraceDiff]), and the migration gate is checked ([MigrationGate]; docs/diff.md, "Comparing
- * capture files"). It is a matching, not a diff of two files: elements are paired by what they
- * show, wherever each toolkit puts them. [EquivalenceMatcherMain] runs it from a command line.
+ * each screen are paired many to many and compared ([ProfileDiff]), so are the traces ([TraceDiff]
+ * ), and the migration gate is checked ([MigrationGate]; docs/diff.md, "Comparing capture files").
+ * It is a matching, not a diff of two files: elements are paired by what they show, wherever each
+ * toolkit puts them. [EquivalenceMatcherMain] runs it from a command line.
  */
 object EquivalenceMatcher {
 
@@ -55,10 +55,10 @@ object EquivalenceMatcher {
    * equivalence across all captured profiles and traces.
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
-   *   must not count), in the checks and in the gate; the captures must have been taken in strict
-   *   mode too, or nothing is compared ([Diff.diff]).
-   * @param gateWindows whether the other windows of each candidate state decide the gate
-   *   ([MigrationGate.check]).
+   * must not count), in the checks and in the gate; the captures must have been taken in strict
+   * mode too, or nothing is compared ([Diff.diff]).
+   * @param gateWindows whether the other windows of each candidate state decide the gate (
+   * [MigrationGate.check]).
    */
   fun match(
     referenceDir: File,
@@ -127,7 +127,12 @@ object EquivalenceMatcher {
     val checks = ArrayList<Check>()
     if (reference.isEmpty() || candidate.isEmpty()) {
       checks +=
-        Check(CAPTURES, Verdict.UNVERIFIED, "${reference.size} profiles", "${candidate.size} profiles")
+        Check(
+          CAPTURES,
+          Verdict.UNVERIFIED,
+          "${reference.size} profiles",
+          "${candidate.size} profiles"
+        )
     }
     for ((profile, l) in reference) {
       val m = candidate[profile]
@@ -199,12 +204,14 @@ object EquivalenceMatcher {
           // A frame on one side only, or an UNMATCHED frame diff, is a changed motion; frames that
           // differ only in what could not be verified keep the step UNVERIFIED.
           val verdict = Verdict.combine(step.frames.map { it.report?.verdict ?: Verdict.UNMATCHED })
+          val detail = FrameDiff.differences(first).take(2).joinToString("; ")
+          val detailSuffix = if (detail.isEmpty()) "" else " ($detail)"
           checks +=
             Check(
               "$MOTION ${profile.name} ${step.trace} ${step.name}",
               verdict,
               "$l frames",
-              "$m frames, first difference at +${first.offsetMs} ms",
+              "$m frames, first difference at +${first.offsetMs} ms$detailSuffix",
               Category.COMPONENT,
             )
         }
@@ -224,8 +231,8 @@ object EquivalenceMatcher {
     }
 
   /**
-   * Returns the full report: per profile, the gate and the diff of the screen as it opens
-   * ([ReportText.summary]), then its trace suite, then the trace coverage report, then the profiles
+   * Returns the full report: per profile, the gate and the diff of the screen as it opens (
+   * [ReportText.summary]), then its trace suite, then the trace coverage report, then the profiles
    * not compared, then the verdicts.
    */
   fun details(report: EquivalenceReport): String =

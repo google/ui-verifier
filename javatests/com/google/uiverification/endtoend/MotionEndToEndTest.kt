@@ -44,12 +44,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -81,6 +87,7 @@ import com.google.uiverification.diff.ReportText
 import com.google.uiverification.diff.TraceDiff
 import com.google.uiverification.diff.Verdict
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -313,6 +320,35 @@ class MotionEndToEndTest {
       .isEqualTo(Verdict.UNMATCHED)
   }
 
+  /**
+   * When an earlier step settles sooner after a fix, step-start alignment in Compose-to-Compose
+   * keeps the next step starting at the exact same virtual time so its motion is not shifted.
+   */
+  @Test
+  fun fasterSettlingEarlierStep_doesNotShiftLaterStepMotionWhenAligned() {
+    val actions = listOf(UiAction.Click(UiTarget(text = "Step 1")), SHOW)
+    val unaligned =
+      CaptureExtras(
+        comparison = Comparison.COMPOSE_TO_COMPOSE,
+        frames = FrameSampling(stepPeriodMs = 0L),
+      )
+    val baseUnaligned = harness.run("two", actions, extras = unaligned) { twoStepMotion(it, 320) }
+    val fastUnaligned = harness.run("two", actions, extras = unaligned) { twoStepMotion(it, 160) }
+    assertThat(baseUnaligned.steps[1].startMs).isNotEqualTo(fastUnaligned.steps[1].startMs)
+
+    val aligned =
+      CaptureExtras(
+        comparison = Comparison.COMPOSE_TO_COMPOSE,
+        frames = FrameSampling(stepPeriodMs = FrameSampling.DEFAULT_STEP_PERIOD_MS),
+      )
+    val baseAligned = harness.run("two", actions, extras = aligned) { twoStepMotion(it, 320) }
+    val fastAligned = harness.run("two", actions, extras = aligned) { twoStepMotion(it, 160) }
+    assertThat(baseAligned.steps[1].startMs).isEqualTo(fastAligned.steps[1].startMs)
+    val step1Motion =
+      FrameDiff.diff(listOf(baseAligned), listOf(fastAligned)).single { it.step == 1 }
+    assertThat(step1Motion.firstDifference).isNull()
+  }
+
   @Test
   fun infiniteComposeAnimationRunsWhileFramesAreSampledAndStopsToSettle() {
     val sampling = FrameSampling(intervalMs = 48, max = 14)
@@ -376,6 +412,113 @@ class MotionEndToEndTest {
     assertThat(step.settled).isNotNull()
     assertThat(step.frames).isEmpty()
   }
+
+  @Test
+  fun snackbarSurvivesBetweenStepsWithDefaultFrameSampling() {
+    val actions = listOf(SHOW, UiAction.Click(UiTarget(text = "Undo")))
+    val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, frames = FrameSampling())
+    val base = harness.run("snack", actions, extras = extras) { snackbarScreen(it) }
+    val fixed = harness.run("snack", actions, extras = extras) { snackbarScreen(it) }
+
+    assertThat(base.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(fixed.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    val report = TraceDiff.diff(base, fixed)
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+  }
+
+  @Test
+  fun settleDurationMs_handlesLayoutMutatingLoopAndTextField() {
+    val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, settleDurationMs = 160L)
+    val base =
+      harness.run("field", listOf(SHOW), extras = extras) { continuousLayoutLoopWithField(it) }
+    val fixed =
+      harness.run("field", listOf(SHOW), extras = extras) { continuousLayoutLoopWithField(it) }
+
+    assertThat(base.initial.probed?.restored).isTrue()
+    assertThat(fixed.initial.probed?.restored).isTrue()
+    assertThat(TraceDiff.diff(base, fixed).developerVerdict).isEqualTo(Verdict.MATCHED)
+  }
+
+  @Test
+  fun settleDurationMs_handlesCircularProgressIndicator() {
+    val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, settleDurationMs = 160L)
+    val base =
+      harness.run("spinner", listOf(SHOW), extras = extras) {
+        TraceScenario(
+          harness.mountCompose(it) {
+            Column {
+              Text(SHOW_TEXT, Modifier.clickable {})
+              CircularProgressIndicator()
+            }
+          }
+        )
+      }
+    val fixed =
+      harness.run("spinner", listOf(SHOW), extras = extras) {
+        TraceScenario(
+          harness.mountCompose(it) {
+            Column {
+              Text(SHOW_TEXT, Modifier.clickable {})
+              CircularProgressIndicator()
+            }
+          }
+        )
+      }
+
+    assertThat(TraceDiff.diff(base, fixed).developerVerdict).isEqualTo(Verdict.MATCHED)
+  }
+
+  private fun snackbarScreen(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val snackbarHostState = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        var undone by remember { mutableStateOf(false) }
+        Column {
+          Text(
+            SHOW_TEXT,
+            Modifier.clickable {
+              scope.launch {
+                val result =
+                  snackbarHostState.showSnackbar(
+                    message = "Deleted",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short,
+                  )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                  undone = true
+                }
+              }
+            },
+          )
+          if (undone) Text("Restored")
+          SnackbarHost(hostState = snackbarHostState)
+        }
+      }
+    )
+
+  private fun continuousLayoutLoopWithField(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val offset = remember { Animatable(0f) }
+        var value by remember { mutableStateOf("hello") }
+        var clicks by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+          while (true) {
+            offset.animateTo(40f, tween(320, easing = LinearEasing))
+            offset.animateTo(0f, tween(320, easing = LinearEasing))
+          }
+        }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { clicks++ })
+          Text("Clicks: $clicks")
+          BasicTextField(value = value, onValueChange = { value = it })
+          Text("MOVER", Modifier.offset { IntOffset(offset.value.roundToInt(), 0) })
+        }
+      }
+    )
 
   private fun capture(build: (ComponentActivity) -> TraceScenario): TraceCapture =
     harness.run("show", listOf(SHOW), extras = CaptureExtras(frames = FrameSampling())) {
@@ -514,6 +657,41 @@ class MotionEndToEndTest {
         Column {
           Text(SHOW_TEXT, Modifier.clickable { shown = true })
           if (shown) {
+            val transition = rememberInfiniteTransition(label = "pulse")
+            val x by
+              transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 100f,
+                animationSpec =
+                  infiniteRepeatable(tween(DURATION_MS, easing = LinearEasing), RepeatMode.Reverse),
+                label = "x",
+              )
+            Text("PULSE", Modifier.offset { IntOffset(x.roundToInt(), 0) })
+          }
+        }
+      }
+    )
+
+  /**
+   * Step 1 triggers a finite slide of [step1DurationMs], and "Show" reveals an infinite pulsing
+   * text whose motion depends on the virtual clock.
+   */
+  private fun twoStepMotion(activity: ComponentActivity, step1DurationMs: Int): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var step1 by remember { mutableStateOf(false) }
+        var step2 by remember { mutableStateOf(false) }
+        Column {
+          Text("Step 1", Modifier.clickable { step1 = true })
+          AnimatedVisibility(
+            visible = step1,
+            enter =
+              slideInHorizontally(tween(step1DurationMs, easing = LinearEasing)) {
+                (it * SLIDE_FRACTION).roundToInt()
+              },
+          ) { Text("FIRST") }
+          Text(SHOW_TEXT, Modifier.clickable { step2 = true })
+          if (step2) {
             val transition = rememberInfiniteTransition(label = "pulse")
             val x by
               transition.animateFloat(
