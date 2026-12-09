@@ -18,6 +18,7 @@ package com.google.uiverification.diff
 
 import com.google.uiverification.aspect.AffordanceAspect
 import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.ContentDescriptionAspect
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
@@ -63,6 +64,44 @@ object ReportText {
    * [DiffConfig.hideUngraded]), or `null` when they do not.
    */
   private val hiding = ThreadLocal<DiffConfig?>()
+
+  /** Side labels for the report being written (`base`/`fixed` in compose-to-compose). */
+  private val sideLabels = ThreadLocal<Pair<String, String>?>()
+
+  internal fun <T> withSideLabels(composeToCompose: Boolean, write: () -> T): T {
+    val was = sideLabels.get()
+    if (was == null && composeToCompose) sideLabels.set(Pair("base", "fixed"))
+    try {
+      return write()
+    } finally {
+      sideLabels.set(was)
+    }
+  }
+
+  private val leftLabel: String
+    get() = sideLabels.get()?.first ?: "legacy"
+
+  private val rightLabel: String
+    get() = sideLabels.get()?.second ?: "migrated"
+
+  internal fun isComposeToCompose(report: DiffReport): Boolean =
+    report.screenChecks.any {
+      it.dimension == Diff.COMPARISON &&
+        it.verdict == Verdict.MATCHED &&
+        it.legacy == Comparison.COMPOSE_TO_COMPOSE.jsonName
+    }
+
+  internal fun isComposeToCompose(report: EquivalenceReport): Boolean {
+    for (screen in report.screens.reports.values) {
+      if (isComposeToCompose(screen)) return true
+    }
+    for (suite in report.traces.values) {
+      for (trace in suite.reports) {
+        if (isComposeToCompose(trace.initialReport)) return true
+      }
+    }
+    return false
+  }
 
   /**
    * Runs [write] with the ungraded findings left out of every report it writes when
@@ -153,7 +192,9 @@ object ReportText {
    * region, which was ignored.
    */
   fun summary(report: DiffReport): String =
-    hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    withSideLabels(isComposeToCompose(report)) {
+      hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    }
 
   private fun StringBuilder.appendSummary(report: DiffReport) {
     appendExclusions("", report.exclusions)
@@ -340,21 +381,24 @@ object ReportText {
    * [summary] writes it; then one line per profile that was not compared, which says why; then the
    * verdict over all profiles.
    */
-  fun summary(report: ProfileReport): String = buildString {
-    for ((profile, profileReport) in report.reports) {
-      appendLine("== ${profile.name} ==")
-      appendLine(summary(profileReport))
+  fun summary(report: ProfileReport): String =
+    withSideLabels(report.reports.values.any(::isComposeToCompose)) {
+      buildString {
+        for ((profile, profileReport) in report.reports) {
+          appendLine("== ${profile.name} ==")
+          appendLine(summary(profileReport))
+        }
+        for (check in report.checks) {
+          if (check.verdict == Verdict.MATCHED) continue
+          appendLine(
+            "${check.verdict} ${check.dimension}: ${check.legacy} -> ${check.migrated}" +
+              NOT_COMPARED_PROFILE
+          )
+        }
+        append("profiles: ${report.developerVerdict}")
+        append(styleSuffix(report.verdict(Category.STYLE)))
+      }
     }
-    for (check in report.checks) {
-      if (check.verdict == Verdict.MATCHED) continue
-      appendLine(
-        "${check.verdict} ${check.dimension}: ${check.legacy} -> ${check.migrated}" +
-          NOT_COMPARED_PROFILE
-      )
-    }
-    append("profiles: ${report.developerVerdict}")
-    append(styleSuffix(report.verdict(Category.STYLE)))
-  }
 
   /**
    * Returns a human-readable summary of a [TraceDiffReport]. Why the comparison stopped (
@@ -367,7 +411,9 @@ object ReportText {
    * connections, with the prefix `report-only: `.
    */
   fun summary(report: TraceDiffReport): String =
-    hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    withSideLabels(isComposeToCompose(report.initialReport)) {
+      hidingUngraded(report.config) { buildString { appendSummary(report) } }
+    }
 
   private fun StringBuilder.appendSummary(report: TraceDiffReport) {
     appendLine("=== trace: ${report.name} ===")
@@ -484,14 +530,16 @@ object ReportText {
     return when {
       l != null && m != null ->
         if (pair.honored) {
-          "excluded (${categories(pair.skipped)}): legacy ${describe(l)} / migrated ${describe(m)}"
+          "excluded (${categories(pair.skipped)}): " +
+            "$leftLabel ${describe(l)} / $rightLabel ${describe(m)}"
         } else {
-          "$NOT_HONORED (no category in common): legacy ${skipped(l)} / migrated ${skipped(m)}"
+          "$NOT_HONORED (no category in common): " +
+            "$leftLabel ${skipped(l)} / $rightLabel ${skipped(m)}"
         }
-      l != null && pair.ignored -> "$IGNORED: legacy ${skipped(l)}"
-      l != null -> "$NOT_HONORED (declared on one screen only): legacy ${skipped(l)}"
-      m != null && pair.ignored -> "$IGNORED: migrated ${skipped(m)}"
-      m != null -> "$NOT_HONORED (declared on one screen only): migrated ${skipped(m)}"
+      l != null && pair.ignored -> "$IGNORED: $leftLabel ${skipped(l)}"
+      l != null -> "$NOT_HONORED (declared on one screen only): $leftLabel ${skipped(l)}"
+      m != null && pair.ignored -> "$IGNORED: $rightLabel ${skipped(m)}"
+      m != null -> "$NOT_HONORED (declared on one screen only): $rightLabel ${skipped(m)}"
       else -> error("An exclusion pair has at least one region")
     }
   }
@@ -797,10 +845,10 @@ object ReportText {
     val migrated = finding.migrated
     return when {
       legacy != null && migrated != null ->
-        "legacy ${name(legacy, descriptions.legacy)} / " +
-          "migrated ${name(migrated, descriptions.migrated)}"
-      legacy != null -> "legacy ${name(legacy, descriptions.legacy)}"
-      migrated != null -> "migrated ${name(migrated, descriptions.migrated)}"
+        "$leftLabel ${name(legacy, descriptions.legacy)} / " +
+          "$rightLabel ${name(migrated, descriptions.migrated)}"
+      legacy != null -> "$leftLabel ${name(legacy, descriptions.legacy)}"
+      migrated != null -> "$rightLabel ${name(migrated, descriptions.migrated)}"
       else -> error("A Finding must name at least one aspect")
     }
   }
@@ -865,7 +913,10 @@ object ReportText {
     report: EquivalenceReport,
     reportFile: String? = null,
     limit: Int = COMPACT_LIMIT,
-  ): String = hidingUngraded(report.config) { compactText(report, reportFile, limit) }
+  ): String =
+    withSideLabels(isComposeToCompose(report)) {
+      hidingUngraded(report.config) { compactText(report, reportFile, limit) }
+    }
 
   private fun compactText(report: EquivalenceReport, reportFile: String?, limit: Int): String {
     val collector = CompactCollector()
@@ -923,12 +974,70 @@ object ReportText {
           }
         appendLine("style: ${report.styleVerdict} (does not decide): $findings in $places$lookNote")
       }
+      for (note in vacuousStrictChannelNotes(report)) appendLine("note: $note")
       // Coverage decides nothing, but a partial exploration must not read as a full one.
       for ((profile, coverage) in report.coverage) {
         for (note in coverage.notes) appendLine("coverage note (${profile.name}): $note")
       }
       append(COMPACT_FOOTER)
     }
+  }
+
+  /**
+   * Notes for strict channels that compared 0 items in [report] (for example `held=strict` when no
+   * trace held a gesture), so a reviewer can tell a vacuous strict check from a exercised one.
+   */
+  private fun vacuousStrictChannelNotes(report: EquivalenceReport): List<String> {
+    val notes = ArrayList<String>()
+    if (report.config.held == DiffConfig.Mode.STRICT) {
+      var heldCount = 0
+      for (suite in report.traces.values) {
+        for (trace in suite.reports) {
+          for (step in trace.steps) {
+            if (step.heldReport != null) heldCount++
+          }
+        }
+      }
+      if (heldCount == 0) notes += "held (strict) compared 0 held screens"
+    }
+    if (report.config.frames == DiffConfig.Mode.STRICT) {
+      var frameCount = 0
+      for (steps in report.motion.values) {
+        for (step in steps) frameCount += step.frames.size
+      }
+      if (frameCount == 0) notes += "frames (strict) compared 0 frames"
+    }
+    if (report.config.accessibility == DiffConfig.Mode.STRICT) {
+      var a11yCount = 0
+      for (screen in report.screens.reports.values) {
+        a11yCount += screen.accessibility.size + screen.probedAccessibility.size
+      }
+      for (suite in report.traces.values) {
+        for (trace in suite.reports) {
+          a11yCount +=
+            trace.initialReport.accessibility.size + trace.initialReport.probedAccessibility.size
+          for (step in trace.steps) {
+            val s = step.settledReport ?: continue
+            a11yCount += s.accessibility.size + s.probedAccessibility.size
+          }
+        }
+      }
+      if (a11yCount == 0) notes += "accessibility (strict) compared 0 stops"
+    }
+    if (report.config.testSelectors == DiffConfig.Mode.STRICT) {
+      var selectorCount = 0
+      for (screen in report.screens.reports.values) selectorCount += screen.selectors.size
+      for (suite in report.traces.values) {
+        for (trace in suite.reports) {
+          selectorCount += trace.initialReport.selectors.size
+          for (step in trace.steps) {
+            selectorCount += step.settledReport?.selectors?.size ?: 0
+          }
+        }
+      }
+      if (selectorCount == 0) notes += "test selectors (strict) compared 0 selectors"
+    }
+    return notes
   }
 
   /** The size that [compact] keeps its finding lines under, in characters. */

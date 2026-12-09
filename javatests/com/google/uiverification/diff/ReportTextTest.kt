@@ -18,12 +18,17 @@ package com.google.uiverification.diff
 
 import com.google.common.truth.Truth.assertThat
 import com.google.uiverification.aspect.A11yNode
+import com.google.uiverification.aspect.Argb
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.ContentDescriptionAspect
+import com.google.uiverification.aspect.DisplayProfile
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
 import com.google.uiverification.aspect.LiveRegion
 import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.PxRect
+import com.google.uiverification.aspect.TextAspect
+import com.google.uiverification.aspect.TextStyle
 import com.google.uiverification.aspect.UnverifiedAspect
 import com.google.uiverification.diff.Verdict.MATCHED
 import com.google.uiverification.diff.Verdict.UNMATCHED
@@ -461,5 +466,84 @@ class ReportTextTest {
       .contains(
         "trace login: UNVERIFIED (behavior: UNVERIFIED; component: MATCHED); style: MATCHED"
       )
+  }
+
+  @Test
+  fun composeToComposeReportUsesBaseAndFixedLabels() {
+    val style =
+      TextStyle(color = Argb(0xFF000000.toInt()), fontSize = 28f, fontWeight = 400, italic = false)
+    val left =
+      TextAspect(
+        nodeId = NodeId("c/1"),
+        bounds = PxRect(0f, 0f, 100f, 40f),
+        provenance = "compose c/1",
+        text = "Before",
+        firstBaseline = 30f,
+        lastBaseline = 30f,
+        lineCount = 1,
+        style = style,
+      )
+    val right =
+      TextAspect(
+        nodeId = NodeId("c/1"),
+        bounds = PxRect(0f, 0f, 100f, 40f),
+        provenance = "compose c/1",
+        text = "After",
+        firstBaseline = 30f,
+        lastBaseline = 30f,
+        lineCount = 1,
+        style = style,
+      )
+    val finding = Finding(left, right, listOf(Check("text", Verdict.UNMATCHED, "Before", "After")))
+    val c2cCheck =
+      Check(
+        Diff.COMPARISON,
+        Verdict.MATCHED,
+        Comparison.COMPOSE_TO_COMPOSE.jsonName,
+        Comparison.COMPOSE_TO_COMPOSE.jsonName,
+      )
+    val c2cReport = DiffReport(listOf(finding), screenChecks = listOf(c2cCheck))
+    val migrationReport = DiffReport(listOf(finding))
+
+    assertThat(ReportText.summary(c2cReport)).contains("base ")
+    assertThat(ReportText.summary(c2cReport)).contains(" / fixed ")
+    assertThat(ReportText.summary(c2cReport)).doesNotContain("legacy ")
+    assertThat(ReportText.summary(migrationReport)).contains("legacy ")
+    assertThat(ReportText.summary(migrationReport)).contains(" / migrated ")
+  }
+
+  @Test
+  fun compactSummaryNotesStrictChannelsThatComparedZeroItems() {
+    val profile = DisplayProfile.PHONE_COMPACT
+    val emptyScreen = DiffReport(emptyList())
+    val report =
+      EquivalenceReport(
+        screens = ProfileReport(mapOf(profile to emptyScreen), emptyList()),
+        gates = emptyMap(),
+        traces = mapOf(profile to TraceSuiteReport(emptyList())),
+        checks = emptyList(),
+        config =
+          DiffConfig(
+            held = DiffConfig.Mode.STRICT,
+            frames = DiffConfig.Mode.STRICT,
+            accessibility = DiffConfig.Mode.STRICT,
+          ),
+      )
+
+    val compact = ReportText.compact(report)
+    assertThat(compact).contains("note: held (strict) compared 0 held screens")
+    assertThat(compact).contains("note: frames (strict) compared 0 frames")
+    assertThat(compact).contains("note: accessibility (strict) compared 0 stops")
+
+    // Report-only / off channels do not emit vacuous notes.
+    val nonStrict =
+      EquivalenceReport(
+        screens = ProfileReport(mapOf(profile to emptyScreen), emptyList()),
+        gates = emptyMap(),
+        traces = mapOf(profile to TraceSuiteReport(emptyList())),
+        checks = emptyList(),
+        config = DiffConfig(),
+      )
+    assertThat(ReportText.compact(nonStrict)).doesNotContain("compared 0")
   }
 }

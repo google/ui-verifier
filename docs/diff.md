@@ -1070,7 +1070,9 @@ report-only only because the reference of a migration is a View screen decide:
 Their findings are then findings of the screen (`DiffReport.findings` and
 `probedFindings`), with the declared exclusions honored as for any finding
 that decides, and `DiffReport.affordances`, `descriptions`, and
-`unpairedDrawables` are empty. The
+`unpairedDrawables` are empty. Reports of a `compose-to-compose` comparison
+label the two sides `base` and `fixed` instead of `legacy` and `migrated`
+(including the HTML screenshot report). The
 capture also decides the layers of the block form `Modifier.graphicsLayer {
 ... }` by running their block again, so that content cut by such a layer is
 compared rather than unverified (see
