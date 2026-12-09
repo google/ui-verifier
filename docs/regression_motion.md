@@ -259,6 +259,29 @@ Tests: `MotionEndToEndTest`
 `infiniteComposeAnimationGivesTheSameFramesOnARerun`,
 `infiniteComposeAnimationStaysStoppedWhenTurnedOff`).
 
+## Continuous animations
+
+Some screens run an app-driven infinite loop (for example
+`LaunchedEffect { while (true) { animatable.animateTo(...) } }`) that does not
+go through `InfiniteAnimationPolicy`. A Compose test rule does not cancel such
+a loop, so `ScreenSettle.settleBounded` runs to its 600-frame bound and leaves
+every step `UNVERIFIED: the screen did not settle after the action`.
+
+In a Compose-to-Compose comparison (`ui_verification.comparison =
+compose-to-compose`), both sides run on the same virtual clock, so an opt-in
+fixed settle duration (`CaptureExtras.settleDurationMs`, or
+`-Dui_verification.settle_duration_ms=<ms>`, also supported in
+`ui.verifier.config`) advances the virtual clock by that many milliseconds in
+16 ms frame steps and flushes layout and drawing at the resulting timestamp
+without moving the clock further (`ScreenSettle.settleForDuration`). Both sides
+are then captured and compared at the same virtual time rather than waiting for
+every animation to stop. The option is rejected unless
+`comparison = compose-to-compose`: two different toolkits do not stay in lock
+step on the virtual clock.
+
+Tests: `MotionEndToEndTest`
+(`continuousAnimatableLoop_capturesAtEqualVirtualTimeInComposeToCompose`).
+
 ## TODO entries
 
 Tracked in [TODO.md](TODO.md), "When the oracle is used beyond migrations".
