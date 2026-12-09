@@ -1948,6 +1948,13 @@ abstract class VerifierCaptureTest {
   /** Extra capture options; by default [defaultExtras]. */
   open fun extras(): CaptureExtras = defaultExtras()
 
+  /**
+   * Whether [capture] fails the test when every captured trace threw an exception while opening
+   * (`TraceCapture.openingException`), which usually indicates a broken harness or classpath
+   * mismatch rather than a usable capture. Default `true`.
+   */
+  open fun failWhenAllTracesFailToOpen(): Boolean = true
+
   @Test
   fun capture() {
     // The configuration file sets the options that the methods below read.
@@ -1959,9 +1966,10 @@ abstract class VerifierCaptureTest {
     // A shard class past the number of forks (or when defaultShard() pins one shard) skips.
     if (defaultShard() != null && shardIndex() > 0) return
     if (shardIndex() >= parallelTotal()) return
-    val unused =
+    val captures =
       VerifierCapture(composeRule)
         .capture(seam(), outputDirectory(), strict(), profiles(), shard(), extras())
+    if (failWhenAllTracesFailToOpen()) checkOpened(captures)
   }
 
   /**
@@ -1979,6 +1987,30 @@ abstract class VerifierCaptureTest {
   }
 
   companion object {
+    /**
+     * Fails with a clear [AssertionError] when at least one trace was captured and every trace
+     * threw an exception while opening (`TraceCapture.openingException`), so a broken classpath or
+     * seam does not report a green capture run.
+     */
+    internal fun checkOpened(captures: Map<DisplayProfile, ProfileCaptures>) {
+      val failedProfiles = ArrayList<String>()
+      var sample: String? = null
+      var totalFailedTraces = 0
+      for ((profile, capture) in captures) {
+        if (capture.traces.isNotEmpty() && capture.traces.all { it.openingException != null }) {
+          failedProfiles += "${profile.name} (${capture.traces.size} trace(s))"
+          totalFailedTraces += capture.traces.size
+          if (sample == null) sample = capture.traces.first().openingException
+        }
+      }
+      if (failedProfiles.isNotEmpty()) {
+        throw AssertionError(
+          "Capture failed: all $totalFailedTraces trace(s) threw while opening in " +
+            "${failedProfiles.joinToString(", ")} (first: $sample)"
+        )
+      }
+    }
+
     /** The system property that names the directory to write the captures to. */
     const val OUTPUT_DIRECTORY_PROPERTY = "ui_verification.output_dir"
 
@@ -2189,12 +2221,15 @@ abstract class VerifierCaptureTest {
             )
           },
         comparison =
-          System.getProperty(COMPARISON_PROPERTY)?.trim()?.let { value ->
-            requireNotNull(Comparison.of(value)) {
-              "-D$COMPARISON_PROPERTY='$value' is not one of " +
-                Comparison.entries.joinToString(", ") { it.jsonName }
-            }
-          },
+          System.getProperty(COMPARISON_PROPERTY)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { value ->
+              requireNotNull(Comparison.of(value)) {
+                "-D$COMPARISON_PROPERTY='$value' is not one of " +
+                  Comparison.entries.joinToString(", ") { it.jsonName }
+              }
+            },
         settleDurationMs =
           System.getProperty(SETTLE_DURATION_MS_PROPERTY)
             ?.trim()

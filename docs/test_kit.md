@@ -154,7 +154,12 @@ and the gate facts of the migration targets) and runs every trace, and writes
 the files with `CaptureFiles`
 ([diff: Comparing capture files](diff.md#comparing-capture-files)) to
 `-Dui_verification.output_dir=<dir>`, or else to `ui_verification` in the
-test's undeclared outputs. `VerifierCapture` does the same from any test. Such a
+test's undeclared outputs. If every captured trace threw an exception while
+opening (`TraceCapture.openingException`), `VerifierCaptureTest.capture()`
+fails with an `AssertionError` after writing the files so a broken harness or
+classpath does not look green (override `failWhenAllTracesFailToOpen()` to
+disable when deliberately capturing a crashing build). `VerifierCapture` does
+the same capture from any test. Such a
 test calls `VerifierConfigFile.install()` first, so that the
 `VerifierCaptureTest.default*` options it passes read the configuration file,
 and passes `extras = VerifierCaptureTest.defaultExtras()`, so that the
