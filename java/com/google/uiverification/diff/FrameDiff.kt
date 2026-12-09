@@ -17,10 +17,14 @@
 package com.google.uiverification.diff
 
 import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.Comparison
+import com.google.uiverification.aspect.ContentDescriptionAspect
 import com.google.uiverification.aspect.DisplayProfile
 import com.google.uiverification.aspect.FrameCapture
 import com.google.uiverification.aspect.ImageAspect
+import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.ProfileCaptures
+import com.google.uiverification.aspect.SemanticsAspect
 import com.google.uiverification.aspect.TextAspect
 import com.google.uiverification.aspect.TraceCapture
 import java.util.Locale
@@ -31,7 +35,7 @@ import kotlin.math.roundToInt
  * Frame `index` of a step on both sides, and their screen diff.
  *
  * @property report the diff of the two frames, or `null` when the frame is on one side only: one
- *   side's screen stopped moving earlier, so its animation got shorter or longer.
+ * side's screen stopped moving earlier, so its animation got shorter or longer.
  */
 class FrameComparison(
   val index: Int,
@@ -85,8 +89,9 @@ class StepFrames(
 }
 
 /**
- * Where an element is in one frame: its bounds in screen pixels, rounded to whole pixels, and its
- * opacity when the capture reads it (texts and images).
+ * Where an element is in one frame: its bounds in screen pixels, rounded to whole pixels, its
+ * opacity when the capture reads it (texts and images), and its semantics progress value when
+ * present (`SemanticsAspect.progress`).
  */
 data class FrameSample(
   val left: Int,
@@ -94,6 +99,7 @@ data class FrameSample(
   val width: Int,
   val height: Int,
   val opacity: Float? = null,
+  val progress: Float? = null,
 )
 
 /**
@@ -129,6 +135,11 @@ class Trajectory(
     val o2 = last.opacity
     if (o1 != null && o2 != null && o1 != o2) {
       parts.add("opacity ${hundredths(o1)}->${hundredths(o2)}")
+    }
+    val p1 = first.progress
+    val p2 = last.progress
+    if (p1 != null && p2 != null && p1 != p2) {
+      parts.add("progress ${hundredths(p1)}->${hundredths(p2)}")
     }
     if (parts.isEmpty() && present.distinct().size > 1) {
       // It moved and came back: name the range of each dimension that changed on the way.
@@ -268,8 +279,11 @@ object FrameDiff {
             "${t.element}: ${t.describe(t.legacy)}; now ${t.describe(t.migrated)}",
           )
         }
+        val firstDiffs = differences(first).take(limit)
         if (changed.isEmpty()) {
-          for (line in differences(first).take(limit)) appendIndentedLine(2, line)
+          for (line in firstDiffs) appendIndentedLine(2, line)
+        } else {
+          for (line in firstDiffs) appendIndentedLine(2, "at +${first.offsetMs} ms: $line")
         }
       }
     }
@@ -304,24 +318,61 @@ object FrameDiff {
   }
 
   /**
-   * Motion faults that one side has and the other does not, in [step]: an element that
-   * moves back against its direction along x or y (a jump: down, then back up), or that leaves the
-   * screen and comes back (a flicker), by more than [slackPx]. They hold for any correct
-   * implementation, so unlike frame by frame comparison they apply between two toolkits too
+   * Motion faults that one side has and the other does not, in [step]: an element that moves back
+   * against its direction along x or y (a jump: down, then back up), or that leaves the screen and
+   * comes back (a flicker), by more than [slackPx]. They hold for any correct implementation, so
+   * unlike frame by frame comparison they apply between two toolkits too
    * (docs/regression_motion.md, "Diff"). A spring that overshoots its end also reverses; such
    * motion is reported only when the other side does not do it too. Report-only.
    */
-  fun invariantFaults(step: StepFrames, slackPx: Int = 1): List<String> {
+  fun invariantFaults(step: StepFrames, slackPx: Int = defaultSlackPx(step)): List<String> {
     val faults = ArrayList<String>()
     for (t in trajectories(step, limit = Int.MAX_VALUE)) {
       val (lx, ly) = reversals(t.legacy, slackPx)
       val (mx, my) = reversals(t.migrated, slackPx)
       fault(faults, t.element, "moves back and forth along x", lx, mx)
       fault(faults, t.element, "moves back and forth along y", ly, my)
+      val lp = reversesFloat(t.legacy.mapNotNull { it?.progress })
+      val mp = reversesFloat(t.migrated.mapNotNull { it?.progress })
+      fault(faults, t.element, "progress reverses direction", lp, mp)
       val (lf, mf) = Pair(flickers(t.legacy), flickers(t.migrated))
       fault(faults, t.element, "disappears and comes back", lf, mf)
     }
     return faults
+  }
+
+  /**
+   * Default pixel reversal slack for [invariantFaults]: `0` in a Compose-to-Compose comparison
+   * (same toolkit, deterministic rendering, so even a 1 px backward jump is flagged) and `1`
+   * otherwise (migrations where two toolkits' pixel rounding can differ by 1 px).
+   */
+  private fun defaultSlackPx(step: StepFrames): Int {
+    for (frame in step.frames) {
+      val comparison = frame.legacy?.capture?.comparison ?: frame.migrated?.capture?.comparison
+      if (comparison != null) {
+        return if (comparison == Comparison.COMPOSE_TO_COMPOSE) 0 else 1
+      }
+    }
+    return 1
+  }
+
+  private fun reversesFloat(values: List<Float>): Boolean {
+    var direction = 0
+    var anchor = values.firstOrNull() ?: return false
+    for (value in values.drop(1)) {
+      val delta = value - anchor
+      if (direction != 0 && delta * direction > 0f) {
+        anchor = value
+        continue
+      }
+      if (delta != 0f) {
+        val d = if (delta > 0f) 1 else -1
+        if (direction != 0 && d != direction) return true
+        direction = d
+        anchor = value
+      }
+    }
+    return false
   }
 
   private fun fault(
@@ -379,9 +430,10 @@ object FrameDiff {
   }
 
   private fun samples(frame: FrameCapture): Map<String, FrameSample> {
+    val descriptions = descriptionsOf(frame.capture.state.aspects)
     val samples = LinkedHashMap<String, FrameSample>()
     for (aspect in frame.capture.state.aspects) {
-      val name = label(aspect)
+      val name = label(aspect, descriptions)
       if (name in samples) continue
       val b = aspect.bounds
       val opacity =
@@ -390,6 +442,7 @@ object FrameDiff {
           is ImageAspect -> aspect.opacity
           else -> null
         }
+      val progress = (aspect as? SemanticsAspect)?.progress?.current
       samples[name] =
         FrameSample(
           b.left.roundToInt(),
@@ -397,6 +450,7 @@ object FrameDiff {
           (b.right - b.left).roundToInt(),
           (b.bottom - b.top).roundToInt(),
           opacity,
+          progress,
         )
     }
     return samples
@@ -410,14 +464,20 @@ object FrameDiff {
           if (frame.legacy == null) "frame only after the change: the screen moves longer"
           else "frame only before the change: the screen stops moving earlier"
         )
+    val legacyDescriptions = descriptionsOf(frame.legacy?.capture?.state?.aspects.orEmpty())
+    val migratedDescriptions = descriptionsOf(frame.migrated?.capture?.state?.aspects.orEmpty())
     val lines = ArrayList<String>()
     for (finding in report.findings + report.states + report.accessibility + report.selectors) {
       for (check in finding.checks) {
         if (check.verdict == Verdict.MATCHED || check.verdict == Verdict.UNOBSERVABLE) continue
-        val who = label(finding.legacy ?: finding.migrated)
+        val who =
+          if (finding.legacy != null) label(finding.legacy, legacyDescriptions)
+          else label(finding.migrated, migratedDescriptions)
         val before = check.legacy ?: "absent"
         val after = check.migrated ?: "absent"
-        lines.add("$who ${check.dimension}: $before -> $after")
+        val delta = numericDelta(check.legacy, check.migrated)
+        val deltaText = if (delta != null) " ($delta)" else ""
+        lines.add("$who ${check.dimension}: $before -> $after$deltaText")
       }
     }
     for (check in report.screenChecks) {
@@ -428,10 +488,37 @@ object FrameDiff {
     return lines
   }
 
-  private fun label(aspect: Aspect?): String =
+  private fun descriptionsOf(aspects: List<Aspect>): Map<NodeId, String> {
+    val map = HashMap<NodeId, String>()
+    for (aspect in aspects) {
+      if (aspect is ContentDescriptionAspect && aspect.nodeId !in map) {
+        map[aspect.nodeId] = aspect.description
+      }
+    }
+    return map
+  }
+
+  private fun numericDelta(before: String?, after: String?): String? {
+    val a = before?.toFloatOrNull() ?: return null
+    val b = after?.toFloatOrNull() ?: return null
+    val d = b - a
+    if (!d.isFinite() || d == 0f) return null
+    val sign = if (d > 0f) "+" else ""
+    val formatted =
+      if (d == d.toInt().toFloat()) d.toInt().toString()
+      else ((d * 100f).roundToInt() / 100.0).toString()
+    return "$sign$formatted"
+  }
+
+  private fun label(aspect: Aspect?, descriptions: Map<NodeId, String> = emptyMap()): String =
     when (aspect) {
       null -> "?"
       is TextAspect -> "'${aspect.text}'"
-      else -> "${MigrationScope.aspectKind(aspect).lowercase(Locale.ROOT)} ${aspect.nodeId.value}"
+      is ContentDescriptionAspect -> "description '${aspect.description}'"
+      else -> {
+        val kind = MigrationScope.aspectKind(aspect).lowercase(Locale.ROOT)
+        val desc = descriptions[aspect.nodeId]
+        if (desc != null) "$kind '$desc'" else "$kind ${aspect.nodeId.value}"
+      }
     }
 }

@@ -100,6 +100,7 @@ object VerifierConfigFile {
     FRAMES_INTERVAL_MS("ui_verification.frames.interval_ms", Kind.POSITIVE_INT, "48"),
     FRAMES_MAX("ui_verification.frames.max", Kind.POSITIVE_INT, "20"),
     FRAMES_INFINITE("ui_verification.frames.infinite", Kind.BOOLEAN, "true"),
+    FRAMES_STEP_PERIOD_MS("ui_verification.frames.step_period_ms", Kind.NON_NEGATIVE_INT, ""),
     COMPARISON("ui_verification.comparison", Kind.CHOICE, "", "compose-to-compose"),
     SETTLE_DURATION_MS("ui_verification.settle_duration_ms", Kind.NON_NEGATIVE_INT, ""),
     REAL_VIEW_ANIMATIONS("ui_verification.real_view_animations", Kind.BOOLEAN, "false"),

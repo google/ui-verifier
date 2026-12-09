@@ -77,19 +77,39 @@ data class CaptureExtras(
  * would stop them (docs/regression_motion.md, "Infinite animations"). Needs a clock that can let
  * them run ([TraceClock.runInfiniteAnimations]). The settle stops them, so the settled screen shows
  * them where they were then; one that stopped stays there until it is composed again.
+ * @property stepPeriodMs aligns each step after step 0 to the next multiple of this many
+ * milliseconds from the trace's start, so that a fix that settles an earlier step faster does not
+ * shift the virtual-clock phase of later steps (docs/regression_motion.md, "Step start alignment").
+ * `null` (default) uses [DEFAULT_STEP_PERIOD_MS] in a Compose-to-Compose comparison and `0`
+ * (disabled) in a migration; `0` disables alignment explicitly.
  */
 data class FrameSampling(
   val intervalMs: Long = DEFAULT_INTERVAL_MS,
   val max: Int = DEFAULT_MAX,
   val infiniteAnimations: Boolean = true,
+  val stepPeriodMs: Long? = null,
 ) {
   init {
     require(intervalMs > 0) { "The frame interval must be positive: $intervalMs" }
     require(max > 0) { "The most frames must be positive: $max" }
+    if (stepPeriodMs != null) {
+      require(stepPeriodMs >= 0L) { "The step period must not be negative: $stepPeriodMs" }
+    }
   }
+
+  /** The effective step alignment period for [comparison], in milliseconds (`0` when disabled). */
+  fun effectiveStepPeriodMs(comparison: Comparison?): Long =
+    stepPeriodMs ?: if (comparison == Comparison.COMPOSE_TO_COMPOSE) DEFAULT_STEP_PERIOD_MS else 0L
 
   companion object {
     const val DEFAULT_INTERVAL_MS = 48L
     const val DEFAULT_MAX = 20
+
+    /**
+     * Default step alignment period in Compose-to-Compose frame captures: 10 seconds, just above
+     * the 9.6 s bounded-settle limit, so any step that settles lands in the same slot on both
+     * sides.
+     */
+    const val DEFAULT_STEP_PERIOD_MS = 10_000L
   }
 }

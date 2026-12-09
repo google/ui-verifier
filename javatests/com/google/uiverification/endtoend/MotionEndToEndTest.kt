@@ -313,6 +313,32 @@ class MotionEndToEndTest {
       .isEqualTo(Verdict.UNMATCHED)
   }
 
+  /**
+   * When an earlier step settles sooner after a fix, step-start alignment in Compose-to-Compose
+   * keeps the next step starting at the exact same virtual time so its motion is not shifted.
+   */
+  @Test
+  fun fasterSettlingEarlierStep_doesNotShiftLaterStepMotionWhenAligned() {
+    val actions = listOf(UiAction.Click(UiTarget(text = "Step 1")), SHOW)
+    val unaligned =
+      CaptureExtras(
+        comparison = Comparison.COMPOSE_TO_COMPOSE,
+        frames = FrameSampling(stepPeriodMs = 0L),
+      )
+    val baseUnaligned = harness.run("two", actions, extras = unaligned) { twoStepMotion(it, 320) }
+    val fastUnaligned = harness.run("two", actions, extras = unaligned) { twoStepMotion(it, 160) }
+    assertThat(baseUnaligned.steps[1].startMs).isNotEqualTo(fastUnaligned.steps[1].startMs)
+
+    val aligned =
+      CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, frames = FrameSampling())
+    val baseAligned = harness.run("two", actions, extras = aligned) { twoStepMotion(it, 320) }
+    val fastAligned = harness.run("two", actions, extras = aligned) { twoStepMotion(it, 160) }
+    assertThat(baseAligned.steps[1].startMs).isEqualTo(fastAligned.steps[1].startMs)
+    val step1Motion =
+      FrameDiff.diff(listOf(baseAligned), listOf(fastAligned)).single { it.step == 1 }
+    assertThat(step1Motion.firstDifference).isNull()
+  }
+
   @Test
   fun infiniteComposeAnimationRunsWhileFramesAreSampledAndStopsToSettle() {
     val sampling = FrameSampling(intervalMs = 48, max = 14)
@@ -514,6 +540,41 @@ class MotionEndToEndTest {
         Column {
           Text(SHOW_TEXT, Modifier.clickable { shown = true })
           if (shown) {
+            val transition = rememberInfiniteTransition(label = "pulse")
+            val x by
+              transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 100f,
+                animationSpec =
+                  infiniteRepeatable(tween(DURATION_MS, easing = LinearEasing), RepeatMode.Reverse),
+                label = "x",
+              )
+            Text("PULSE", Modifier.offset { IntOffset(x.roundToInt(), 0) })
+          }
+        }
+      }
+    )
+
+  /**
+   * Step 1 triggers a finite slide of [step1DurationMs], and "Show" reveals an infinite pulsing
+   * text whose motion depends on the virtual clock.
+   */
+  private fun twoStepMotion(activity: ComponentActivity, step1DurationMs: Int): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var step1 by remember { mutableStateOf(false) }
+        var step2 by remember { mutableStateOf(false) }
+        Column {
+          Text("Step 1", Modifier.clickable { step1 = true })
+          AnimatedVisibility(
+            visible = step1,
+            enter =
+              slideInHorizontally(tween(step1DurationMs, easing = LinearEasing)) {
+                (it * SLIDE_FRACTION).roundToInt()
+              },
+          ) { Text("FIRST") }
+          Text(SHOW_TEXT, Modifier.clickable { step2 = true })
+          if (step2) {
             val transition = rememberInfiniteTransition(label = "pulse")
             val x by
               transition.animateFloat(

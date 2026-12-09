@@ -482,12 +482,18 @@ object TraceRunner {
         initialShot?.let {
           write(checkNotNull(screenshots) { "A screenshot without a sink" }, name, null, it)
         }
+      val stepPeriodMs = sampling?.effectiveStepPeriodMs(extras.comparison) ?: 0L
       val steps = ArrayList<StepCapture>(actions.size)
       var stopped = false
       for ((index, action) in actions.withIndex()) {
         if (stopped) {
           steps.add(StepCapture(action = action, resolution = TargetResolution.NOT_RUN))
           continue
+        }
+        if (index > 0 && stepPeriodMs > 0L) {
+          alignStepStart(state.traceStartMs, stepPeriodMs, clock) {
+            setInfiniteAnimationsRunning(it)
+          }
         }
         val first =
           runStep(
@@ -619,11 +625,19 @@ object TraceRunner {
         retryStartMs = SystemClock.uptimeMillis()
         clock.lastTouchEndMs = retryStartMs - ViewConfiguration.getDoubleTapTimeout()
         for (k in 0 until index) {
+          val stepPeriodMs = extras.frames?.effectiveStepPeriodMs(extras.comparison) ?: 0L
+          if (k > 0 && stepPeriodMs > 0L) {
+            alignStepStart(retryStartMs, stepPeriodMs, clock) {}
+          }
           val replay = steps[k].anchorFallback ?: actions[k]
           val prefix = run(retry, replay, false).also { it.recycle() }.step
           if (prefix.exception != null || !prefix.ranAsWritten) replayed = false
         }
         val unusedPrefixEffects = SideEffectCollector.collect(retry.sideEffectSource)
+        val stepPeriodMs = extras.frames?.effectiveStepPeriodMs(extras.comparison) ?: 0L
+        if (index > 0 && stepPeriodMs > 0L) {
+          alignStepStart(retryStartMs, stepPeriodMs, clock) {}
+        }
         val triedRun = if (replayed) run(retry, alternative, screenshots != null) else null
         val tried = triedRun?.step
         if (tried != null &&
@@ -690,6 +704,25 @@ object TraceRunner {
       for (image in ran.gestureShots) image?.recycle()
     }
     return step
+  }
+
+  /**
+   * Advances [clock] to the next multiple of [periodMs] after [traceStartMs] so that each step
+   * starts at the same virtual time on both sides even when an earlier step settled sooner.
+   */
+  private fun alignStepStart(
+    traceStartMs: Long,
+    periodMs: Long,
+    clock: TraceClock,
+    setInfiniteAnimationsRunning: (Boolean) -> Unit,
+  ) {
+    val elapsed = (SystemClock.uptimeMillis() - traceStartMs).coerceAtLeast(0L)
+    val nextStart = (elapsed / periodMs + 1) * periodMs
+    val gap = nextStart - elapsed
+    if (gap > 0L) {
+      setInfiniteAnimationsRunning(false)
+      AppExceptions.app { clock.advance(gap) }
+    }
   }
 
   /**
