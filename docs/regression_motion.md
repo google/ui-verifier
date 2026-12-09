@@ -163,29 +163,45 @@ A first version of the frame sampling, enough to show it on a real screen:
 *   **Diff.** `FrameDiff` compares frame `i` with frame `i` of the same step
     (`Diff.diff`, style included) and a frame on one side only.
     `equivalence_matcher` prints it after the report as "motion (report-only)",
-    with the first differing frame by its offset; `--html` shows each step's
-    frames as a film strip, both sides one above the other, with the differing
-    frames outlined.
+    with the first differing frame by its offset and its concrete differing
+    aspects and numeric deltas (`at +48 ms: 'PANEL' left: 200.0 -> 150.0 (-50)`),
+    naming non-text nodes by their content description when present; `--html`
+    shows each step's frames as a film strip, both sides one above the other,
+    with the differing frames outlined.
 *   **Trajectories.** For each element that moves (a text by its text, any
-    other aspect by its kind and node), `FrameDiff.trajectories` gives its x,
-    y, size, and opacity (of a text or an image) in every frame on both sides.
-    The text report says how a changed element moved on each side ("'Images':
-    x 540->54 over frames 0..5; now x 180->54 over frames 0..3"), and the HTML
-    page shows a table of the positions per frame with the differing cells
-    marked.
+    other aspect by its kind and content description or node id),
+    `FrameDiff.trajectories` gives its x, y, size, opacity (of a text or an
+    image), and semantics progress (`SemanticsAspect.progress`) in every frame
+    on both sides. The text report says how a changed element moved on each
+    side ("'Images': x 540->54 over frames 0..5; now x 180->54 over frames
+    0..3"), followed by the first differing frame's concrete differences, and
+    the HTML page shows a table of the positions per frame with the differing
+    cells marked.
 *   **Faults.** `FrameDiff.invariantFaults` reports, for each element, a motion
     fault that one side has and the other does not: moving back against its
-    direction along x or y by more than a pixel (a jump: down, then back up),
-    or disappearing and coming back (a flicker). They hold for any correct
-    implementation, so they apply to migrations too, where frames are never
-    the same one by one. A spring that overshoots also reverses, so a reversal
-    is reported only when the other side does not have it. Report-only; the
-    text report prints them as `fault:` and the HTML page lists them.
+    direction along x or y (by more than 1 px in a migration, or by any pixel
+    — 0 px slack — in a Compose-to-Compose comparison, so a 1 px backward jump
+    is caught), reversing direction in semantics `progress` (catching sub-pixel
+    slider overshoots), or disappearing and coming back (a flicker). They hold
+    for any correct implementation, so they apply to migrations too, where
+    frames are never the same one by one. A spring that overshoots also
+    reverses, so a reversal is reported only when the other side does not have
+    it. Report-only; the text report prints them as `fault:` and the HTML page
+    lists them.
 *   **Deciding.** `DiffConfig.frames`: `report` (default), `strict`, or `off`
     (`ui.verifier.frames`, `equivalence_matcher --frames`). Under `strict`, each
     step whose motion changed is a component check `motion <profile> <trace>
-    step <n>` that is UNMATCHED, so a regression check fails on a motion change.
-    Use it only when both sides are the same toolkit.
+    step <n>` that is UNMATCHED and includes the first differing frame's offset
+    and differing aspects, so a regression check fails on a motion change with
+    actionable details. Use it only when both sides are the same toolkit.
+*   **Step start alignment.** When a fix makes an earlier step settle faster,
+    starting the next step immediately would shift the virtual-clock phase of
+    later animations and cause a false motion alarm. In Compose-to-Compose
+    frame captures, `TraceRunner` aligns each step after step 0 to the next
+    multiple of `FrameSampling.stepPeriodMs` from the trace start (default
+    10,000 ms, just above the 9.6 s bounded-settle limit; configurable via
+    `-Dui_verification.frames.step_period_ms=<ms>` or `0` to disable, and
+    disabled by default in migrations).
 
 Tests: `MotionEndToEndTest` (a Compose slide and fade, a View `ValueAnimator`,
 a step that moves nothing, an endless View animation, a rerun, a motion-only

@@ -149,7 +149,9 @@ default, and in the example file with their documentation:
 | `profiles` | unset (all) | comma-separated display profiles |
 | `screenshots` | `false` | take screenshots ([Screenshots](screenshots.md)) |
 | `accessibility`, `test_selectors` | `false` | record what the diff keys of the same names compare |
-| `frames`, `frames.interval_ms`, `frames.max`, `frames.infinite` | `false`, `48`, `20`, `true` | sample frames of moving steps ([Motion](regression_motion.md)) |
+| `frames`, `frames.interval_ms`, `frames.max`, `frames.infinite`, `frames.step_period_ms` | `false`, `48`, `20`, `true`, `0` | sample frames of moving steps ([Motion](regression_motion.md)) |
+| `comparison` | unset | `compose-to-compose` asserts a Compose-to-Compose regression check ([Diff](diff.md#compose-to-compose-comparisons)) |
+| `settle_duration_ms` | unset | fixed virtual-clock settle duration (ms) for continuous animations in `compose-to-compose` |
 | `real_view_animations` | `false` | run legacy View animations in the View's draw ([View animations](test_kit.md#view-animations)) |
 | `gesture_probes` | `false` | add the gesture probe traces ([Gesture probes](trace_explorer.md#gesture-probes)) |
 | `strict` | `false` | ignore exclusion markers (captures and diff) |

@@ -2017,6 +2017,12 @@ abstract class VerifierCaptureTest {
     const val FRAMES_INFINITE_PROPERTY = "ui_verification.frames.infinite"
 
     /**
+     * Step start alignment period in ms ([FrameSampling.stepPeriodMs]); unset uses the default
+     * (`10000` in `compose-to-compose`, `0` in migrations), `0` disables alignment.
+     */
+    const val FRAMES_STEP_PERIOD_MS_PROPERTY = "ui_verification.frames.step_period_ms"
+
+    /**
      * The system property that asserts what every capture is compared with (
      * [CaptureExtras.comparison]): `compose-to-compose` for a regression check of a Compose screen
      * against itself (docs/diff.md, "Compose-to-Compose comparisons"); unset for a migration.
@@ -2171,6 +2177,15 @@ abstract class VerifierCaptureTest {
               }
                 ?: FrameSampling.DEFAULT_MAX,
               infiniteAnimations = System.getProperty(FRAMES_INFINITE_PROPERTY) != "false",
+              stepPeriodMs =
+                System.getProperty(FRAMES_STEP_PERIOD_MS_PROPERTY)
+                  ?.trim()
+                  ?.takeIf { it.isNotEmpty() }
+                  ?.let { value ->
+                    requireNotNull(value.toLongOrNull()) {
+                      "-D$FRAMES_STEP_PERIOD_MS_PROPERTY='$value' is not a number of milliseconds"
+                    }
+                  },
             )
           },
         comparison =
