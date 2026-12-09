@@ -262,11 +262,13 @@ object ViewImageCapture {
           node.visibleBounds,
           node.id,
           provenance,
-          if (isImage)
+          if (isImage) {
             { id, bounds, from, fingerprint ->
               ImageAspect(id, bounds, from, fingerprint, opacity = node.opacity)
             }
-          else ::DrawableAspect,
+          } else {
+            { id, bounds, from, fingerprint -> DrawableAspect(id, bounds, from, fingerprint) }
+          },
         )
       when {
         aspect is ImageAspect -> {

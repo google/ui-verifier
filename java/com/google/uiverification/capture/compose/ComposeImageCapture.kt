@@ -115,6 +115,8 @@ object ComposeImageCapture {
     node: ComposeNode,
     adapters: List<ComposeCaptureAdapter> = emptyList(),
     candidates: ImageCandidates? = null,
+    recomputeLayerBlocks: Boolean = false,
+    reportDrawableUnverified: Boolean = false,
   ): List<Aspect> {
     if (paintsTextFieldText(node)) return emptyList()
     val hasText = hasText(node)
@@ -122,8 +124,9 @@ object ComposeImageCapture {
     for (drawNode in LayoutNodeBridge.drawNodes(node.layoutInfo)) {
       val aspect =
         when {
-          !drawNode.measures -> drawable(node, drawNode)
-          !hasText -> image(node, drawNode)
+          !drawNode.measures ->
+            drawable(node, drawNode, recomputeLayerBlocks, reportDrawableUnverified)
+          !hasText -> image(node, drawNode, recomputeLayerBlocks)
           else -> null
         }
       when {
@@ -214,7 +217,11 @@ object ComposeImageCapture {
       SemanticsProperties.EditableText in config
   }
 
-  private fun image(node: ComposeNode, drawNode: LayoutNodeBridge.DrawNode): Aspect? {
+  private fun image(
+    node: ComposeNode,
+    drawNode: LayoutNodeBridge.DrawNode,
+    recomputeLayerBlocks: Boolean,
+  ): Aspect? {
     val provenance = ComposeTextCapture.provenance(node)
     val coordinates = drawNode.coordinates
     val width = coordinates.size.width
@@ -230,7 +237,7 @@ object ComposeImageCapture {
       } catch (e: RuntimeException) {
         return unverified(node, provenance, "image cannot be drawn alone: $e")
       }
-    if (!clip(node, drawNode, pixels)) {
+    if (!clip(node, drawNode, pixels, recomputeLayerBlocks)) {
       return unverified(node, provenance, "image clip is rotated or scaled")
     }
     val make = { id: NodeId, bounds: PxRect, from: String, fingerprint: ImageFingerprint ->
@@ -249,24 +256,51 @@ object ComposeImageCapture {
   }
 
   /**
-   * Returns the drawable of a draw node that does not measure, or `null` when it draws nothing or
-   * cannot be observed: a drawable never makes a finding, so there is nothing to report as
-   * unverified.
+   * Returns the drawable of a draw node that does not measure, or `null` when it draws nothing.
+   * When [reportUnverified] is `true` (Compose-to-Compose comparisons where drawables decide),
+   * unobservable drawables are reported as [UnverifiedAspect]s instead of being silently dropped.
    */
-  private fun drawable(node: ComposeNode, drawNode: LayoutNodeBridge.DrawNode): Aspect? {
+  private fun drawable(
+    node: ComposeNode,
+    drawNode: LayoutNodeBridge.DrawNode,
+    recomputeLayerBlocks: Boolean,
+    reportUnverified: Boolean,
+  ): Aspect? {
     val coordinates = drawNode.coordinates
     val width = coordinates.size.width
     val height = coordinates.size.height
-    if (width <= 0 || height <= 0 || node.visibilityUnverified != null) return null
-    val toWindow = toWindow(coordinates) ?: return null
+    if (width <= 0 || height <= 0) return null
+    val provenance = ComposeTextCapture.provenance(node)
+    if (node.visibilityUnverified != null) {
+      return if (reportUnverified) unverified(node, provenance, node.visibilityUnverified) else null
+    }
+    val toWindow =
+      toWindow(coordinates)
+        ?: return if (reportUnverified) {
+          unverified(node, provenance, "drawable is rotated or skewed")
+        } else {
+          null
+        }
     val pixels =
       try {
         draw(node, drawNode, width, height)
       } catch (e: RuntimeException) {
-        return null
+        return if (reportUnverified) {
+          unverified(node, provenance, "drawable cannot be drawn alone: $e")
+        } else {
+          null
+        }
       }
-    if (!clip(node, drawNode, pixels)) return null
-    val provenance = ComposeTextCapture.provenance(node)
+    if (!clip(node, drawNode, pixels, recomputeLayerBlocks)) {
+      return if (reportUnverified) {
+        unverified(node, provenance, "drawable clip is rotated or scaled")
+      } else {
+        null
+      }
+    }
+    val make = { id: NodeId, bounds: PxRect, from: String, fingerprint: ImageFingerprint ->
+      DrawableAspect(id, bounds, from, fingerprint, opacity = node.opacity)
+    }
     return ImageInk.aspect(
       pixels,
       width,
@@ -275,7 +309,7 @@ object ComposeImageCapture {
       node.visibleBounds,
       node.id,
       provenance,
-      ::DrawableAspect,
+      make,
     )
   }
 
@@ -320,12 +354,13 @@ object ComposeImageCapture {
     node: ComposeNode,
     drawNode: LayoutNodeBridge.DrawNode,
     pixels: IntArray,
+    recomputeLayerBlocks: Boolean,
   ): Boolean {
     val coordinates = drawNode.coordinates
     val width = coordinates.size.width
     val height = coordinates.size.height
     val layout = node.layoutInfo
-    for (clip in LayoutNodeBridge.ownClips(layout, drawNode)) {
+    for (clip in LayoutNodeBridge.ownClips(layout, drawNode, recomputeLayerBlocks)) {
       val clipSize = clip.coordinates.size
       val origin = coordinates.localPositionOf(clip.coordinates, Offset.Zero)
       val right =

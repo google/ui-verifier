@@ -223,9 +223,11 @@ listed in the report through the aspect's reason.
 *   Backgrounds, foregrounds, and the other drawables that a View names, such
     as the button drawable of a `CheckBox` or the thumb icon of a
     `MaterialSwitch`, are not images: backgrounds and toggle glyphs are out of
-    scope (see [overview.md Verification Scope]). They are captured as
-    drawables, which only pair images of the other screen (see
-    [Drawable tier](#drawable-tier)).
+    scope for migrations (see [overview.md Verification Scope]). They are
+    captured as drawables, which only pair images of the other screen in a
+    migration (see [Drawable tier](#drawable-tier)), and pair and decide
+    against each other in a Compose-to-Compose comparison (see
+    [diff.md: Drawables](diff.md#drawables)).
 *   An icon that a View draws itself in `onDraw`, rather than through a
     drawable that a getter returns, has no candidate in either tier (see
     [Limitations](limitation.md#icons-drawn-without-a-drawable)).

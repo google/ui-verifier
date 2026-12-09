@@ -71,20 +71,20 @@ import java.util.IdentityHashMap
  * per implementation, and a description dropped on one screen would pass anyway (docs/diff.md,
  * "Content descriptions").
  *
- * **Compose-to-Compose comparisons.** When both captures assert [Comparison.COMPOSE_TO_COMPOSE]
- * ([CaptureResult.comparison], checked as the screen check [COMPARISON]), the affordance and
- * content description findings decide instead, as findings of the screen: the same components are
- * on both sides, so they cannot differ for the reasons above (docs/diff.md, "Compose-to-Compose
- * comparisons"). The captures then also hold the Compose semantics of their nodes
- * ([SemanticsAspect]), which [SemanticsDiff] compares, and which decide too.
+ * **Compose-to-Compose comparisons.** When both captures assert [Comparison.COMPOSE_TO_COMPOSE] (
+ * [CaptureResult.comparison], checked as the screen check [COMPARISON]), the affordance, content
+ * description, and drawable findings decide instead, as findings of the screen: the same components
+ * are on both sides, so they cannot differ for the reasons above (docs/diff.md, "Compose-to-Compose
+ * comparisons"). The captures then also hold the Compose semantics of their nodes (
+ * [SemanticsAspect]), which [SemanticsDiff] compares, and which decide too.
  *
  * **Accessibility.** Focus stops built from accessibility snapshots are compared by
  * [AccessibilityDiff], when enabled ([DiffConfig.accessibility]). In strict mode they decide the
  * developer verdict ([Category.ACCESSIBILITY]); in report mode they are report-only.
  *
- * **Test selectors.** Test selectors are compared by [SelectorDiff], when enabled
- * ([DiffConfig.testSelectors]). In strict mode they decide the developer verdict
- * ([Category.TEST_SELECTOR]); in report mode they are report-only.
+ * **Test selectors.** Test selectors are compared by [SelectorDiff], when enabled (
+ * [DiffConfig.testSelectors]). In strict mode they decide the developer verdict (
+ * [Category.TEST_SELECTOR]); in report mode they are report-only.
  *
  * An [UnverifiedAspect] marks a node that capture could not observe. It is reported as
  * [Verdict.UNVERIFIED], and so is every text or image of the other screen left unpaired whose
@@ -92,8 +92,8 @@ import java.util.IdentityHashMap
  * [UnverifiedAspect.unobservable] one, an image whose pixels capture could not separate, is paired
  * instead with the image of the other screen that overlaps it most, or else with the drawable that
  * overlaps it most among those drawn by a node with no other node over the image (not a window's
- * root or a background behind other content): the finding checks that an image is drawn there
- * ([IMAGE_DRAWN]) and lists the pixels as [Verdict.UNOBSERVABLE]; without such a pair it is missing
+ * root or a background behind other content): the finding checks that an image is drawn there (
+ * [IMAGE_DRAWN]) and lists the pixels as [Verdict.UNOBSERVABLE]; without such a pair it is missing
  * or unexpected. Affordances come from the accessibility node, which is observed whatever happens
  * to the text, so an unobserved text does not make them unverified.
  *
@@ -132,12 +132,12 @@ import java.util.IdentityHashMap
  * **Windows.** A capture holds every window of its screen in screen pixels, and the aspects of the
  * two screens are compared as the union of their windows: nothing pairs by window, since the same
  * content is a window on one toolkit and inline on the other (docs/diff.md, "Windows"). The numbers
- * of windows, with their types and dim amounts, are compared as the report-only check [WINDOWS]
- * ([DiffReport.reportOnlyChecks]), which never decides.
+ * of windows, with their types and dim amounts, are compared as the report-only check [WINDOWS] (
+ * [DiffReport.reportOnlyChecks]), which never decides.
  *
  * **Declared exclusions.** The [ExcludedRegionAspect]s of the two screens are paired by overlap,
- * and a pair leaves out of the findings inside it the checks of the categories both regions skip
- * ([ExclusionDiff]); a region without a partner is not honored and is compared as usual. The
+ * and a pair leaves out of the findings inside it the checks of the categories both regions skip (
+ * [ExclusionDiff]); a region without a partner is not honored and is compared as usual. The
  * rectangles of two paired regions are compared too, unless both skip `Skip.FRAME`. Every region is
  * listed ([DiffReport.exclusions]) and none decides by itself (docs/diff.md, "Declared
  * exclusions"). In strict mode ([diff], [STRICT_MODE]) no region is honored: each is listed as
@@ -163,8 +163,8 @@ object Diff {
   const val PROBE_RESTORED = "probe restored"
 
   /**
-   * The check of a finding that pairs an image whose pixels are unobservable
-   * ([UnverifiedAspect.unobservable]) with an image or drawable of the other screen: an image is
+   * The check of a finding that pairs an image whose pixels are unobservable (
+   * [UnverifiedAspect.unobservable]) with an image or drawable of the other screen: an image is
    * drawn there on both screens.
    */
   const val IMAGE_DRAWN = "image drawn"
@@ -203,10 +203,10 @@ object Diff {
   const val LOCALES = "locales"
 
   /**
-   * The screen check of what the captures assert about their comparison
-   * ([CaptureResult.comparison]), present only when either asserts one, after [CONDITIONS]: both
-   * must assert the same, or it is [Verdict.UNVERIFIED] and nothing is compared, as for a condition
-   * (docs/diff.md, "Compose-to-Compose comparisons").
+   * The screen check of what the captures assert about their comparison ([CaptureResult.comparison]
+   * ), present only when either asserts one, after [CONDITIONS]: both must assert the same, or it
+   * is [Verdict.UNVERIFIED] and nothing is compared, as for a condition (docs/diff.md,
+   * "Compose-to-Compose comparisons").
    */
   const val COMPARISON = "comparison"
 
@@ -273,6 +273,7 @@ object Diff {
         exclusions,
         outOfScope,
         migrationLeft,
+        composeToCompose,
       ) + semantics.deciding
     val affordances = semantics.affordances
     val states = compareStates(legacy.state, migrated.state, exclusions)
@@ -394,6 +395,7 @@ object Diff {
           probedExclusions,
           probedOutOfScope,
           migrationLeft,
+          composeToCompose,
         ) + probedSemantics.deciding
       } else {
         emptyList()
@@ -566,6 +568,7 @@ object Diff {
     exclusions: List<ExclusionPair>,
     outOfScope: MutableList<Finding>,
     migrationLeft: Boolean = false,
+    composeToCompose: Boolean = false,
   ): List<Finding> {
     val legacy = legacyState.aspects
     val migrated = migratedState.aspects
@@ -596,6 +599,7 @@ object Diff {
         tolerances,
         unpairedDrawables,
         scope,
+        composeToCompose,
       )
     // Lists are paired by the texts and images paired above, which never depend on lists.
     val contentPairs = ArrayList<Pair<Aspect, Aspect>>()
@@ -747,7 +751,8 @@ object Diff {
    * 4. an image still unpaired is unverified where it overlaps a node that the other screen could
    *    not observe, as a text is, and otherwise missing or unexpected.
    *
-   * The drawables still unpaired make no finding and are added to [unpairedDrawables].
+   * The drawables still unpaired make no finding and are added to [unpairedDrawables] unless
+   * [composeToCompose] is `true`, in which case they are paired and compared too.
    */
   private fun compareImages(
     legacyState: ScreenState,
@@ -759,6 +764,7 @@ object Diff {
     tolerances: Tolerances,
     unpairedDrawables: MutableList<DrawableAspect>,
     scope: AnchorScope,
+    composeToCompose: Boolean = false,
   ): List<Finding> {
     val legacy = legacyState.aspects
     val migrated = migratedState.aspects
@@ -816,8 +822,25 @@ object Diff {
       migratedUnverified,
       findings,
     )
-    unpairedDrawables += legacyDrawablesLeft.filterIsInstance<DrawableAspect>()
-    unpairedDrawables += migratedDrawablesLeft.filterIsInstance<DrawableAspect>()
+    val legacyDrawables = legacyDrawablesLeft.filterIsInstance<DrawableAspect>()
+    val migratedDrawables = migratedDrawablesLeft.filterIsInstance<DrawableAspect>()
+    if (composeToCompose) {
+      val drawables =
+        AspectMatcher.matchSimilar(legacyDrawables, migratedDrawables, scope, ImageDiff::similar)
+      for (match in drawables.matches) {
+        findings +=
+          ImageDiff.compare(
+            match.legacy,
+            match.migrated,
+            tolerances,
+            edgeCategory = Category.COMPONENT,
+          )
+      }
+      unpaired(drawables, legacyUnverified, migratedUnverified, findings)
+    } else {
+      unpairedDrawables += legacyDrawables
+      unpairedDrawables += migratedDrawables
+    }
     return findings
   }
 
@@ -1047,12 +1070,22 @@ object Diff {
     exclusions: List<ExclusionPair>,
     composeToCompose: Boolean,
   ): SemanticsFindings {
-    val affordances = compareAffordances(legacy.aspects, migrated.aspects)
-    val descriptions = compareDescriptions(legacy.aspects, migrated.aspects)
+    val scope = AnchorScope.of(legacy, migrated)
+    val affordances = compareAffordances(legacy.aspects, migrated.aspects, scope)
+    val descriptions = compareDescriptions(legacy.aspects, migrated.aspects, scope)
     val legacySemantics = legacy.aspectsOf<SemanticsAspect>()
     val migratedSemantics = migrated.aspectsOf<SemanticsAspect>()
     return if (composeToCompose) {
-      val semantics = compareComposeSemantics(legacySemantics, migratedSemantics)
+      val legacyUnverified = legacy.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
+      val migratedUnverified = migrated.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
+      val semantics =
+        compareComposeSemantics(
+          legacySemantics,
+          migratedSemantics,
+          scope,
+          legacyUnverified,
+          migratedUnverified,
+        )
       val deciding =
         ExclusionDiff.apply(legacy, migrated, exclusions, affordances + descriptions + semantics)
       SemanticsFindings(deciding, emptyList(), emptyList())
@@ -1067,18 +1100,22 @@ object Diff {
 
   /**
    * Pairs and compares the Compose semantics of one state ([SemanticsDiff]); an aspect left without
-   * a partner is missing or unexpected.
+   * a partner is unverified where it overlaps an unobserved area of the other screen, and otherwise
+   * missing or unexpected.
    */
   private fun compareComposeSemantics(
     legacy: List<SemanticsAspect>,
     migrated: List<SemanticsAspect>,
+    scope: AnchorScope,
+    legacyUnverified: List<UnverifiedAspect>,
+    migratedUnverified: List<UnverifiedAspect>,
   ): List<Finding> {
     val findings = ArrayList<Finding>()
-    val result = AspectMatcher.match(legacy, migrated, SemanticsDiff::content)
+    val result = AspectMatcher.match(legacy, migrated, scope, SemanticsDiff::content)
     for (match in result.matches) {
       findings += SemanticsDiff.compare(match.legacy, match.migrated)
     }
-    unpaired(result, emptyList(), emptyList(), findings)
+    unpaired(result, legacyUnverified, migratedUnverified, findings)
     return findings
   }
 
@@ -1088,12 +1125,17 @@ object Diff {
    * by [compareToggles]. An unobserved node does not make an affordance unverified: the affordance
    * comes from the accessibility node, which is observed regardless.
    */
-  private fun compareAffordances(legacy: List<Aspect>, migrated: List<Aspect>): List<Finding> {
+  private fun compareAffordances(
+    legacy: List<Aspect>,
+    migrated: List<Aspect>,
+    scope: AnchorScope,
+  ): List<Finding> {
     val findings = ArrayList<Finding>()
     val affordances =
       AspectMatcher.match(
         legacy.filterIsInstance<AffordanceAspect>(),
         migrated.filterIsInstance<AffordanceAspect>(),
+        scope,
         AffordanceDiff::content,
       )
     for (match in affordances.matches) {
@@ -1112,11 +1154,16 @@ object Diff {
    * does not make a description unverified: the description comes from the accessibility node,
    * which is observed regardless.
    */
-  private fun compareDescriptions(legacy: List<Aspect>, migrated: List<Aspect>): List<Finding> {
+  private fun compareDescriptions(
+    legacy: List<Aspect>,
+    migrated: List<Aspect>,
+    scope: AnchorScope,
+  ): List<Finding> {
     val result =
       ContentDescriptionDiff.pair(
         legacy.filterIsInstance<ContentDescriptionAspect>(),
         migrated.filterIsInstance<ContentDescriptionAspect>(),
+        scope,
       )
     val findings = ArrayList<Finding>()
     for (match in result.matches) {

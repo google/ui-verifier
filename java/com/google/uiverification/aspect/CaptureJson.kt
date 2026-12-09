@@ -398,7 +398,10 @@ object CaptureJson {
         // captured; one that cannot be read is written as null.
         if (aspect.opacity != 1f) putFloat("opacity", aspect.opacity)
       }
-      is DrawableAspect -> put("fingerprint", aspect.fingerprint.hex)
+      is DrawableAspect -> {
+        put("fingerprint", aspect.fingerprint.hex)
+        if (aspect.opacity != null) putFloat("opacity", aspect.opacity)
+      }
       is ContentDescriptionAspect -> put("description", aspect.description)
       is UnverifiedAspect -> {
         put("reason", aspect.reason)
@@ -577,7 +580,13 @@ object CaptureJson {
           if ("opacity" in o) o.floatOrNull("opacity") else 1f,
         )
       "drawable" ->
-        DrawableAspect(nodeId, bounds, provenance, fingerprintFromJson(o.string("fingerprint")))
+        DrawableAspect(
+          nodeId,
+          bounds,
+          provenance,
+          fingerprintFromJson(o.string("fingerprint")),
+          if ("opacity" in o) o.floatOrNull("opacity") else null,
+        )
       "contentDescription" ->
         ContentDescriptionAspect(nodeId, bounds, provenance, o.string("description"))
       "unverified" ->
