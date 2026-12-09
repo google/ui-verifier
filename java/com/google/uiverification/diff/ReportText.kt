@@ -59,8 +59,8 @@ internal fun StringBuilder.appendIndentedLine(level: Int, line: String) {
 object ReportText {
 
   /**
-   * The configuration of the reports being written when they leave out ungraded findings
-   * ([DiffConfig.hideUngraded]), or `null` when they do not.
+   * The configuration of the reports being written when they leave out ungraded findings (
+   * [DiffConfig.hideUngraded]), or `null` when they do not.
    */
   private val hiding = ThreadLocal<DiffConfig?>()
 
@@ -95,8 +95,7 @@ object ReportText {
   /** Whether [category] decides the developer verdict of the reports being hidden. */
   private fun decides(category: Category): Boolean =
     when (category) {
-      Category.BEHAVIOR,
-      Category.COMPONENT -> true
+      Category.BEHAVIOR, Category.COMPONENT -> true
       Category.ACCESSIBILITY -> hiding.get()?.accessibility == DiffConfig.Mode.STRICT
       Category.TEST_SELECTOR -> hiding.get()?.testSelectors == DiffConfig.Mode.STRICT
       else -> false
@@ -145,8 +144,8 @@ object ReportText {
    * matched come right after the findings, each line prefixed with `report-only:` (or `probed
    * report-only:`), and are not counted: they do not decide the verdict ([DiffReport.affordances],
    * [DiffReport.descriptions], [DiffReport.entryCrossings]). The report-only screen checks that are
-   * not matched follow the screen checks, prefixed with `report-only screen:`
-   * ([DiffReport.reportOnlyChecks]).
+   * not matched follow the screen checks, prefixed with `report-only screen:` (
+   * [DiffReport.reportOnlyChecks]).
    *
    * The declared excluded regions come first ([DiffReport.exclusions]): one line per honored pair,
    * `excluded (<categories>): legacy <declared by> [bounds] / migrated <declared by> [bounds]`, and
@@ -204,9 +203,8 @@ object ReportText {
             report.probedAccessibility +
             report.selectors)
           .filter { !ungraded(it) }
-      fun count(verdict: Verdict): Int = graded.count { f ->
-        Category.entries.any { decides(it) && f.verdict(it) == verdict }
-      }
+      fun count(verdict: Verdict): Int =
+        graded.count { f -> Category.entries.any { decides(it) && f.verdict(it) == verdict } }
       append(" (${Verdict.UNMATCHED} ${count(Verdict.UNMATCHED)}, ")
       append("${Verdict.UNVERIFIED} ${count(Verdict.UNVERIFIED)})")
     } else {
@@ -359,14 +357,14 @@ object ReportText {
   }
 
   /**
-   * Returns a human-readable summary of a [TraceDiffReport]. Why the comparison stopped
-   * ([TraceDiffReport.stop]) comes first: a trace error, or an unverified step such as an
-   * unresolved UI action, with the number of steps not compared. Then the warnings, the trace
-   * checks, and each compared step. Deciding UI findings are deduplicated across the captures of
-   * the trace: a difference present in an earlier capture is printed in full only once and
-   * summarized as `(+N unchanged findings from earlier steps)` later. Held captures are printed
-   * with the prefix `held (report-only): `, and the report-only checks that are not matched, such
-   * as the network connections, with the prefix `report-only: `.
+   * Returns a human-readable summary of a [TraceDiffReport]. Why the comparison stopped (
+   * [TraceDiffReport.stop]) comes first: a trace error, or an unverified step such as an unresolved
+   * UI action, with the number of steps not compared. Then the warnings, the trace checks, and each
+   * compared step. Deciding UI findings are deduplicated across the captures of the trace: a
+   * difference present in an earlier capture is printed in full only once and summarized as `(+N
+   * unchanged findings from earlier steps)` later. Held captures are printed with the prefix `held
+   * (report-only): `, and the report-only checks that are not matched, such as the network
+   * connections, with the prefix `report-only: `.
    */
   fun summary(report: TraceDiffReport): String =
     hidingUngraded(report.config) { buildString { appendSummary(report) } }
@@ -689,8 +687,8 @@ object ReportText {
   private fun afterUnrunPrefix(step: Int): String = "report-only (after step $step$UNRUN): "
 
   /**
-   * The prefix of a finding that is unverified only, outside the migration on both screens
-   * ([DiffReport.outOfScope]): report-only, like the others.
+   * The prefix of a finding that is unverified only, outside the migration on both screens (
+   * [DiffReport.outOfScope]): report-only, like the others.
    */
   private const val OUT_OF_SCOPE = "report-only: outside the migration: "
 
@@ -815,8 +813,19 @@ object ReportText {
     when (aspect) {
       is FocusStop -> "${aspect.provenance} [${aspect.root.provenance}]"
       is ImageAspect -> "${aspect.provenance} (${image(aspect, descriptions[aspect.nodeId])})"
+      is DrawableAspect -> "${aspect.provenance} (${drawable(aspect, descriptions[aspect.nodeId])})"
       else -> aspect.provenance
     }
+
+  /**
+   * Describes [drawable] so that a person can find it: its bounds and the content [description] of
+   * its node if one was captured, as [image] does for an image.
+   */
+  private fun drawable(drawable: DrawableAspect, description: String?): String = buildString {
+    val bounds = drawable.bounds
+    append("drawable at [${bounds.left}, ${bounds.top}, ${bounds.right}, ${bounds.bottom}]")
+    if (description != null) append("; description \"$description\"")
+  }
 
   /**
    * Describes [image] so that a person can find it: its bounds (left, top, right, bottom), its
@@ -832,23 +841,22 @@ object ReportText {
   }
 
   /**
-   * Returns the compact summary of [report] that [EquivalenceMatcher.summary] prints before the full report,
-   * for a reader whose view of the output is short, such as a coding agent whose tool output is cut
-   * at a few thousand characters:
+   * Returns the compact summary of [report] that [EquivalenceMatcher.summary] prints before the
+   * full report, for a reader whose view of the output is short, such as a coding agent whose tool
+   * output is cut at a few thousand characters:
    * - a header line, then the developer verdict line `developer verdict: ...` with the behavior,
-   *   component, migration gate, and overall verdicts (it does not start with `diff:`, so tools
-   *   that read the last `diff:` line of the output still read the line at the end of the full
-   *   report);
+   * component, migration gate, and overall verdicts (it does not start with `diff:`, so tools that
+   * read the last `diff:` line of the output still read the line at the end of the full report);
    * - the behavior findings, then the component findings (including strict-mode accessibility and
-   *   test-selector checks), then the migration gate failures, each [Verdict.UNMATCHED] before
-   *   [Verdict.UNVERIFIED], every distinct line once: a finding that repeats under several
-   *   profiles, traces, and steps is one line, followed by the profiles and the places (screen,
-   *   trace initial screen, trace step) where it occurs. A finding is described by its deciding
-   *   non-style checks (behavior, component, and, in strict mode, accessibility and test
-   *   selectors). Lines are added while they fit in [limit] characters; then one line counts the
-   *   lines left out and names where to read them, [reportFile] or else the full report below;
+   * test-selector checks), then the migration gate failures, each [Verdict.UNMATCHED] before
+   * [Verdict.UNVERIFIED], every distinct line once: a finding that repeats under several profiles,
+   * traces, and steps is one line, followed by the profiles and the places (screen, trace initial
+   * screen, trace step) where it occurs. A finding is described by its deciding non-style checks
+   * (behavior, component, and, in strict mode, accessibility and test selectors). Lines are added
+   * while they fit in [limit] characters; then one line counts the lines left out and names where
+   * to read them, [reportFile] or else the full report below;
    * - one line that counts the style findings (findings whose behavior and component checks all
-   *   matched), which do not decide the verdict;
+   * matched), which do not decide the verdict;
    * - an end line.
    *
    * Report-only findings and held captures, which decide nothing, are left out.
@@ -1175,9 +1183,8 @@ object ReportText {
         val afterUnrun = trace.steps.filter { it.afterUnrunStep != null }
         val unrunAt = afterUnrun.firstOrNull()?.afterUnrunStep
         if (unrunAt != null) {
-          val unmatched = afterUnrun.count {
-            Verdict.developer(it::comparedVerdict) == Verdict.UNMATCHED
-          }
+          val unmatched =
+            afterUnrun.count { Verdict.developer(it::comparedVerdict) == Verdict.UNMATCHED }
           val text =
             "${plural(afterUnrun.size, "later step")} report-only after step $unrunAt$UNRUN, " +
               "$unmatched of them UNMATCHED"
