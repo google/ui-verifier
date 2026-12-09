@@ -832,10 +832,70 @@ class DiffTest {
       .containsExactly("UNMATCHED ${SemanticsDiff.CUSTOM_ACTIONS}")
   }
 
+  /**
+   * In a Compose-to-Compose comparison drawables decide: an equal background matches, a different
+   * fingerprint, an inset/shifted box, or a dropped drawable makes the developer verdict UNMATCHED,
+   * while a migration still leaves drawables report-only in [DiffReport.unpairedDrawables].
+   */
+  @Test
+  fun composeToCompose_drawablesDecide() {
+    val asserted = Comparison.COMPOSE_TO_COMPOSE
+    val box = PxRect(0f, 40f, 160f, 200f)
+    val inset = PxRect(8f, 48f, 152f, 192f)
+    val base =
+      capture(text("Title", 0f), DrawableAspect(NodeId("c/1"), box, "test", ImageFingerprint(STAR)))
+    val wrongColor =
+      capture(
+        text("Title", 0f),
+        DrawableAspect(NodeId("c/1"), box, "test", ImageFingerprint(HEART)),
+      )
+    val insetBox =
+      capture(
+        text("Title", 0f),
+        DrawableAspect(NodeId("c/1"), inset, "test", ImageFingerprint(STAR)),
+      )
+    val missingBg = capture(text("Title", 0f))
+
+    // Migration mode: drawables do not decide.
+    for (other in listOf(wrongColor, insetBox, missingBg)) {
+      val migration = Diff.diff(base, other)
+      assertThat(migration.verdict).isEqualTo(MATCHED)
+      assertThat(migration.unpairedDrawables).isNotEmpty()
+    }
+
+    // Compose-to-Compose: matching pair is MATCHED with no unpaired drawables.
+    val baseC2c = base.copy(comparison = asserted)
+    val matched = Diff.diff(baseC2c, baseC2c)
+    assertThat(matched.verdict).isEqualTo(MATCHED)
+    assertThat(matched.developerVerdict).isEqualTo(MATCHED)
+    assertThat(matched.unpairedDrawables).isEmpty()
+    assertThat(matched.findings.map { it.legacy }.filterIsInstance<DrawableAspect>()).hasSize(1)
+
+    // Wrong color/shape -> fingerprint UNMATCHED.
+    val fingerprintDiff = Diff.diff(baseC2c, wrongColor.copy(comparison = asserted))
+    assertThat(fingerprintDiff.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(fingerprintDiff.unpairedDrawables).isEmpty()
+    assertThat(summary(fingerprintDiff.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${ImageDiff.FINGERPRINT}")
+
+    // Inset/shifted bounds -> edge checks decide (Category.COMPONENT).
+    val insetDiff = Diff.diff(baseC2c, insetBox.copy(comparison = asserted))
+    assertThat(insetDiff.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(summary(insetDiff.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED left, top, right, bottom")
+
+    // Dropped drawable -> missing UNMATCHED.
+    val droppedDiff = Diff.diff(baseC2c, missingBg.copy(comparison = asserted))
+    assertThat(droppedDiff.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(summary(droppedDiff.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${Finding.MISSING}")
+  }
+
   /** Compose semantics in a capture that asserts no comparison are rejected, never ignored. */
   @Test
   fun composeSemantics_withoutAComparison_areRejected() {
-    val semantics = SemanticsAspect(NodeId("c/1"), PxRect(0f, 0f, 10f, 10f), "test", role = "Button")
+    val semantics =
+      SemanticsAspect(NodeId("c/1"), PxRect(0f, 0f, 10f, 10f), "test", role = "Button")
     val screen = capture(text("Title", 0f), semantics)
 
     assertThrows(IllegalArgumentException::class.java) { Diff.diff(screen, screen) }
@@ -1039,7 +1099,10 @@ class DiffTest {
       ScreenState(
         aspects.toList(),
         gate =
-          GateFacts(listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())), windows),
+          GateFacts(
+            listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())),
+            windows
+          ),
       )
     )
 
@@ -1074,10 +1137,12 @@ class DiffTest {
   /** Each finding of state A as its verdict and the dimensions of its checks that decide it. */
   private fun summary(report: DiffReport) = summary(report.findings)
 
-  private fun summary(findings: List<Finding>) = findings.map { finding ->
-    val deciding = finding.checks.filter { it.verdict == finding.verdict && it.verdict != MATCHED }
-    "${finding.verdict} ${deciding.joinToString(", ") { it.dimension }}"
-  }
+  private fun summary(findings: List<Finding>) =
+    findings.map { finding ->
+      val deciding =
+        finding.checks.filter { it.verdict == finding.verdict && it.verdict != MATCHED }
+      "${finding.verdict} ${deciding.joinToString(", ") { it.dimension }}"
+    }
 
   /** A text at [top]. */
   private fun text(content: String, top: Float) =

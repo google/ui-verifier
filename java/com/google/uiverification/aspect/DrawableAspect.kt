@@ -36,6 +36,7 @@ data class DrawableAspect(
   override val bounds: PxRect,
   @ReportOnly override val provenance: String,
   override val fingerprint: ImageFingerprint,
+  val opacity: Float? = null,
 ) : InkAspect {
   override fun moved(dx: Float, dy: Float): DrawableAspect = copy(bounds = bounds.moved(dx, dy))
 }

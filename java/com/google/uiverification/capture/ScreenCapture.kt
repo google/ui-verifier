@@ -222,7 +222,13 @@ object ScreenCapture {
                 aspects.add(onScreen(it, window))
               }
               for (aspect in
-                ComposeImageCapture.capture(node.composeNode, composeAdapters, candidates)) {
+                ComposeImageCapture.capture(
+                  node.composeNode,
+                  composeAdapters,
+                  candidates,
+                  recomputeLayerBlocks = extras.comparison == Comparison.COMPOSE_TO_COMPOSE,
+                  reportDrawableUnverified = extras.comparison == Comparison.COMPOSE_TO_COMPOSE,
+                )) {
                 aspects.add(onScreen(aspect, window))
               }
             } catch (e: ComposeBridgeLinkageException) {
@@ -331,7 +337,12 @@ object ScreenCapture {
           // Compared only when both captures are of Compose screens (docs/diff.md, "Compose
           // semantics"), so captured only then.
           if (extras.comparison == Comparison.COMPOSE_TO_COMPOSE) {
-            ComposeSemanticsCapture.capture(composeNode)?.let { aspects.add(onScreen(it, window)) }
+            ComposeSemanticsCapture.capture(
+                composeNode,
+                entry = entry,
+                hasHostSemantics = hostSemantics != null,
+              )
+              ?.let { aspects.add(onScreen(it, window)) }
           }
           if (a11yNodes != null && hostSemantics != null) {
             val described = ComposeAffordanceCapture.isDescribed(composeNode, visitedNode.host)
@@ -362,10 +373,14 @@ object ScreenCapture {
         accessibility = a11yNodes?.let { AccessibilitySnapshot(it) },
         selectors = selectorEntries?.let { SelectorSnapshot(it) },
       ),
-      // A screen without Compose content cannot be compared as a Compose screen.
+      // A screen without Compose content (neither Compose nodes nor a Compose host) cannot be
+      // compared as a Compose screen. Keeping HOST preserves the assertion when a Compose screen's
+      // content is hidden or empty so that a blank-screen regression is reported as UNMATCHED.
       comparison =
         extras.comparison?.takeIf { _ ->
-          nodesWithCollections.any { it.origin == NodeOrigin.COMPOSE }
+          nodesWithCollections.any {
+            it.origin == NodeOrigin.COMPOSE || it.origin == NodeOrigin.HOST
+          }
         },
     )
   }
@@ -390,10 +405,11 @@ object ScreenCapture {
     root: View,
     excluded: List<ExcludedClass> = Exclusions.DEFAULT_CLASSES,
     strict: Boolean = false,
+    recomputeLayerBlocks: Boolean = false,
     visit: (Node) -> Unit,
   ) {
     for (window in ScreenWindows.of(root)) {
-      visitWindow(root, window, excluded, strict, recomputeLayerBlocks = false, visit)
+      visitWindow(root, window, excluded, strict, recomputeLayerBlocks, visit)
     }
   }
 

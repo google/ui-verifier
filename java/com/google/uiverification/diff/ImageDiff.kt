@@ -16,6 +16,7 @@
 
 package com.google.uiverification.diff
 
+import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
 import com.google.uiverification.aspect.InkAspect
@@ -29,13 +30,13 @@ import kotlin.math.floor
  * An image has five dimensions, all observed on both sides, so none is ever unverified, and a sixth
  * that is left out when it cannot be read:
  * - **fingerprint**: matched when no channel of any cell differs by more than
- *   [FINGERPRINT_TOLERANCE_LEVELS] level ([ImageFingerprint]), or when the two differ only as the
- *   anti-aliasing of edges can for an image of that size ([coverageLevels]);
+ * [FINGERPRINT_TOLERANCE_LEVELS] level ([ImageFingerprint]), or when the two differ only as the
+ * anti-aliasing of edges can for an image of that size ([coverageLevels]);
  * - **left**, **top**, **right**, **bottom**: the edges of the ink box, each matched within the
- *   position tolerance ([Tolerances.position]) for the legacy box's width or height, as text edges
- *   are. Size is decided by the edges;
+ * position tolerance ([Tolerances.position]) for the legacy box's width or height, as text edges
+ * are. Size is decided by the edges;
  * - **opacity**: the opacity of the node that draws each image ([ImageAspect.opacity]), a style
- *   check compared as a text's, only between two images whose opacities capture read.
+ * check compared as a text's, only between two images whose opacities capture read.
  *
  * Images are paired by [similar] fingerprints and then by overlap ([AspectMatcher.matchSimilar]),
  * so a different image at the same place is one finding unmatched on its fingerprint.
@@ -76,8 +77,8 @@ object ImageDiff {
 
   /**
    * Whether [a] and [b] look the same, which is what pairing them first requires: their
-   * fingerprints are within [FINGERPRINT_TOLERANCE_LEVELS], or they differ only in coverage
-   * ([ImageFingerprint.differsOnlyInCoverage]) by at most [coverageLevels] of alpha.
+   * fingerprints are within [FINGERPRINT_TOLERANCE_LEVELS], or they differ only in coverage (
+   * [ImageFingerprint.differsOnlyInCoverage]) by at most [coverageLevels] of alpha.
    */
   fun similar(a: InkAspect, b: InkAspect): Boolean =
     a.fingerprint.maxDifference(b.fingerprint) <= FINGERPRINT_TOLERANCE_LEVELS ||
@@ -107,8 +108,17 @@ object ImageDiff {
   /**
    * Compares two paired images within [tolerances]; one of them may be a drawable that the other
    * screen draws the image as (docs/diff.md, "Drawables").
+   *
+   * @param edgeCategory the [Category] of the `left`, `top`, `right`, and `bottom` checks:
+   * [Category.STYLE] for images (default), or [Category.COMPONENT] for drawables compared in a
+   * Compose-to-Compose comparison so that an inset or shifted background decides the verdict.
    */
-  fun compare(legacy: InkAspect, migrated: InkAspect, tolerances: Tolerances): Finding {
+  fun compare(
+    legacy: InkAspect,
+    migrated: InkAspect,
+    tolerances: Tolerances,
+    edgeCategory: Category = Category.STYLE,
+  ): Finding {
     val checks = ArrayList<Check>()
     checks +=
       Check(
@@ -121,10 +131,10 @@ object ImageDiff {
     val m = migrated.bounds
     val horizontal = tolerances.position(l.width)
     val vertical = tolerances.position(l.height)
-    checks += edge("left", l.left, m.left, horizontal)
-    checks += edge("top", l.top, m.top, vertical)
-    checks += edge("right", l.right, m.right, horizontal)
-    checks += edge("bottom", l.bottom, m.bottom, vertical)
+    checks += edge("left", l.left, m.left, horizontal, edgeCategory)
+    checks += edge("top", l.top, m.top, vertical, edgeCategory)
+    checks += edge("right", l.right, m.right, horizontal, edgeCategory)
+    checks += edge("bottom", l.bottom, m.bottom, vertical, edgeCategory)
     val opacity = opacity(legacy, migrated)
     if (opacity != null) checks += opacity
     return Finding(legacy, migrated, checks)
@@ -137,9 +147,19 @@ object ImageDiff {
    * same of the 256 levels of a pixel's alpha, since they then draw the same pixels.
    */
   private fun opacity(legacy: InkAspect, migrated: InkAspect): Check? {
-    if (legacy !is ImageAspect || migrated !is ImageAspect) return null
-    val l = legacy.opacity ?: return null
-    val m = migrated.opacity ?: return null
+    val l: Float
+    val m: Float
+    when {
+      legacy is ImageAspect && migrated is ImageAspect -> {
+        l = legacy.opacity ?: return null
+        m = migrated.opacity ?: return null
+      }
+      legacy is DrawableAspect && migrated is DrawableAspect -> {
+        l = legacy.opacity ?: return null
+        m = migrated.opacity ?: return null
+      }
+      else -> return null
+    }
     return Check(
       OPACITY,
       if (TextDiff.sameAlphaLevel(l, m)) Verdict.MATCHED else Verdict.UNMATCHED,
@@ -150,12 +170,18 @@ object ImageDiff {
   }
 
   /** An edge of the image's bounds: where it is drawn is style; the fingerprint is its identity. */
-  private fun edge(dimension: String, legacy: Float, migrated: Float, tolerance: Float) =
+  private fun edge(
+    dimension: String,
+    legacy: Float,
+    migrated: Float,
+    tolerance: Float,
+    category: Category = Category.STYLE,
+  ) =
     Check(
       dimension,
       if (abs(legacy - migrated) <= tolerance) Verdict.MATCHED else Verdict.UNMATCHED,
       legacy.toString(),
       migrated.toString(),
-      Category.STYLE,
+      category,
     )
 }

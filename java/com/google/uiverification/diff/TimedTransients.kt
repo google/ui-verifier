@@ -16,10 +16,14 @@
 
 package com.google.uiverification.diff
 
+import com.google.uiverification.aspect.AffordanceAspect
 import com.google.uiverification.aspect.Aspect
 import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.ContentDescriptionAspect
+import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.PxPoint
+import com.google.uiverification.aspect.SemanticsAspect
 import com.google.uiverification.aspect.StepCapture
 import com.google.uiverification.aspect.TextAspect
 import com.google.uiverification.aspect.TraceCapture
@@ -254,7 +258,16 @@ internal object TimedTransients {
       only.dimension == Finding.MISSING && finding.migrated == null && finding.legacy != null
     if (!onMigrated && !onLegacy) return null
     val element = (if (onMigrated) finding.migrated else finding.legacy) ?: return null
-    if (element !is TextAspect && element !is ImageAspect) return null
+    if (
+      element !is TextAspect &&
+        element !is ImageAspect &&
+        element !is DrawableAspect &&
+        element !is AffordanceAspect &&
+        element !is ContentDescriptionAspect &&
+        element !is SemanticsAspect
+    ) {
+      return null
+    }
     val x = if (onMigrated) context.migrated else context.legacy
     val y = if (onMigrated) context.legacy else context.migrated
     val tolerances = context.config.at(x.initial.density)
@@ -371,6 +384,12 @@ internal object TimedTransients {
       when {
         a is TextAspect && b is TextAspect -> a.text == b.text
         a is ImageAspect && b is ImageAspect -> a.fingerprint == b.fingerprint
+        a is DrawableAspect && b is DrawableAspect -> a.fingerprint == b.fingerprint
+        a is AffordanceAspect && b is AffordanceAspect -> a.actions == b.actions
+        a is ContentDescriptionAspect && b is ContentDescriptionAspect ->
+          a.description == b.description
+        a is SemanticsAspect && b is SemanticsAspect ->
+          SemanticsDiff.content(a) == SemanticsDiff.content(b)
         else -> false
       }
     return sameContent && tolerances.samePlace(a.bounds, b.bounds)
@@ -428,9 +447,10 @@ internal object TimedTransients {
   private fun describe(aspect: Aspect): String =
     when (aspect) {
       is TextAspect -> "text \"${aspect.text}\""
+      is ContentDescriptionAspect -> "description \"${aspect.description}\""
       else ->
-        "image at [${aspect.bounds.left}, ${aspect.bounds.top}, ${aspect.bounds.right}, " +
-          "${aspect.bounds.bottom}]"
+        "${MigrationScope.aspectKind(aspect).lowercase()} at [${aspect.bounds.left}, " +
+          "${aspect.bounds.top}, ${aspect.bounds.right}, ${aspect.bounds.bottom}]"
     }
 
   private fun DiffReport.withFindings(findings: List<Finding>, probed: List<Finding>) =

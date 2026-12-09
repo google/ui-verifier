@@ -831,10 +831,10 @@ before.
 
 A `DrawableAspect` is other drawing that capture observed as an image is, such
 as a background or a `Canvas` (see
-[Image capture](image_capture.md#drawable-tier)). Drawables never make a
-finding of their own: they only give an image left unpaired a second chance,
-because a screen may draw an image as something else. After images are
-paired with images:
+[Image capture](image_capture.md#drawable-tier)). In a migration, drawables
+never make a finding of their own: they only give an image left unpaired a
+second chance, because a screen may draw an image as something else. After
+images are paired with images:
 
 1.  The images of each screen left over are paired with the drawables of the
     other screen by `AspectMatcher.matchSimilar`, first those that `ImageDiff`
@@ -846,9 +846,17 @@ paired with images:
     rather than a missing and an unexpected image.
 2.  The images still unpaired are missing or unexpected, or
     unverified next to an unobserved node, as before.
-3.  The drawables still unpaired are listed in
+3.  In a migration, the drawables still unpaired are listed in
     `DiffReport.unpairedDrawables` (and `probedUnpairedDrawables` for state B)
     for debugging. They do not change the verdict or the counts.
+4.  In a Compose-to-Compose comparison (see
+    [Compose-to-Compose comparisons](#compose-to-compose-comparisons)), the
+    drawables still left over are paired with each other by
+    `AspectMatcher.matchSimilar` (by similar fingerprint, then by overlap) and
+    compared by `ImageDiff` with their edges in `Category.COMPONENT`, so that
+    a changed color, shape, inset, or dropped background decides the developer
+    verdict; an unpaired drawable is missing or unexpected (or unverified next
+    to an unobserved node), and `unpairedDrawables` is empty.
 
 A drawable matches an image in the first round only when both have the same
 ink at the same place, so it can pair the wrong drawable only if the other
@@ -1057,10 +1065,12 @@ report-only only because the reference of a migration is a View screen decide:
 | --- | --- | --- |
 | Affordances ([Affordances](#affordances)) | View flags are not effects (`isClickable` set to swallow touches), and the toolkits merge semantics differently | the same semantics on both sides: actions, enabled state, and region decide |
 | Content descriptions ([Content descriptions](#content-descriptions)) | the wording differs per toolkit ("Navigate up" against "Back"), and descriptions sit on different nodes | the same components: the descriptions decide, paired or not |
+| Drawables ([Drawables](#drawables)) | View and Compose draw different default backgrounds, borders, and toggle glyphs | the same components: backgrounds, `drawBehind`, and `Canvas` drawables pair and decide on fingerprint, edges, and presence |
 
 Their findings are then findings of the screen (`DiffReport.findings` and
 `probedFindings`), with the declared exclusions honored as for any finding
-that decides, and `DiffReport.affordances` and `descriptions` are empty. The
+that decides, and `DiffReport.affordances`, `descriptions`, and
+`unpairedDrawables` are empty. The
 capture also decides the layers of the block form `Modifier.graphicsLayer {
 ... }` by running their block again, so that content cut by such a layer is
 compared rather than unverified (see
