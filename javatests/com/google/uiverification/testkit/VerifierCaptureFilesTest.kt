@@ -77,6 +77,44 @@ class VerifierCaptureFilesTest {
   }
 
   @Test
+  fun checkOpenedFailsWhenEveryTraceThrewOnOpening() {
+    val seam = SampleSeam(SampleActivity.MIGRATED, listOf(COMPACT))
+    val captures = VerifierCapture(rule).capture(seam, folder.newFolder("ok"))
+    VerifierCaptureTest.checkOpened(captures)
+
+    val original = captures.getValue(COMPACT)
+    val allFailed =
+      mapOf(
+        COMPACT to
+          original.copy(
+            traces =
+              original.traces.map {
+                it.copy(openingException = "java.lang.NoSuchFieldError: compose_view_context")
+              }
+          )
+      )
+    val error =
+      assertThrows(AssertionError::class.java) { VerifierCaptureTest.checkOpened(allFailed) }
+    assertThat(error.message).contains("all 1 trace(s) threw while opening")
+    assertThat(error.message).contains("NoSuchFieldError")
+
+    // Screen-only captures (no traces) and partial failures still pass.
+    VerifierCaptureTest.checkOpened(mapOf(COMPACT to original.copy(traces = emptyList())))
+    val partial =
+      mapOf(
+        COMPACT to
+          original.copy(
+            traces =
+              listOf(
+                original.traces.first(),
+                original.traces.first().copy(name = "broken", openingException = "boom"),
+              )
+          )
+      )
+    VerifierCaptureTest.checkOpened(partial)
+  }
+
+  @Test
   fun legacyScreenIsCapturedWithItsGateFacts() {
     val captures = VerifierCapture(rule).capture(SampleSeam(SampleActivity.LEGACY), folder.root)
 
@@ -172,14 +210,15 @@ class VerifierCaptureFilesTest {
     val stepBytes = File(profileDir, stepScreenshot).readBytes()
     assertThat(initialBytes.contentEquals(stepBytes)).isFalse()
     // Apart from the paths, the capture is the one taken without screenshots.
-    val withoutPaths = shots.mapValues { (_, captures) ->
-      captures.copy(
-        traces =
-          captures.traces.map { t ->
-            t.copy(initialScreenshot = null, steps = t.steps.map { it.copy(screenshot = null) })
-          }
-      )
-    }
+    val withoutPaths =
+      shots.mapValues { (_, captures) ->
+        captures.copy(
+          traces =
+            captures.traces.map { t ->
+              t.copy(initialScreenshot = null, steps = t.steps.map { it.copy(screenshot = null) })
+            }
+        )
+      }
     assertThat(withoutPaths).isEqualTo(plain)
     assertThat(File(File(plainDir, COMPACT.name), "screenshots").exists()).isFalse()
   }
