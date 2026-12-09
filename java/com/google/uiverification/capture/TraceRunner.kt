@@ -40,15 +40,14 @@ import com.google.uiverification.capture.view.material.MaterialAdapters
  *
  * @property root the root [View] of the screen (for example `activity.window.decorView`).
  * @property sideEffectSource supplies OS boundary observations (`Intent`s, activity finish/result,
- *   toasts, clipboard) for each step.
+ * toasts, clipboard) for each step.
  * @property stateProbe returns app-state facts ([Fact]) from the app's view model, repository, or
- *   preferences after each step.
+ * preferences after each step.
  * @property close cleanup invoked when the runner is done with the screen.
  * @property migratedRoots the Views the migration replaced the content of, looked up before every
- *   capture, for the migration gate ([ScreenCapture.capture]); empty for a legacy screen. A `null`
- *   root, a target that was not found, is recorded as not on the screen. The initial states and
- *   every settled step are gated; held captures are not, since a held screen is a moment in a
- *   gesture.
+ * capture, for the migration gate ([ScreenCapture.capture]); empty for a legacy screen. A `null`
+ * root, a target that was not found, is recorded as not on the screen. The initial states and every
+ * settled step are gated; held captures are not, since a held screen is a moment in a gesture.
  */
 class TraceScenario(
   val root: View,
@@ -63,7 +62,7 @@ class TraceScenario(
  *
  * @property traces the capture of each trace that ran, in suite order.
  * @property pruned the names of the traces left out because their actions are a prefix of another
- *   trace of the suite ([TracePrefixCheck.pruneDuplicatePrefixes]).
+ * trace of the suite ([TracePrefixCheck.pruneDuplicatePrefixes]).
  */
 class TraceSuiteRun(val traces: List<TraceCapture>, val pruned: List<String>)
 
@@ -122,10 +121,10 @@ interface GestureFallback {
  * draw, and captures the screen (and its screenshot, with a sink) at the first frame at or after
  * each [FrameSampling.intervalMs], until nothing is pending or [FrameSampling.max] frames are
  * taken; then the step settles as usual. A step that leaves nothing pending right after its action
- * records no frame, and the frames at the end that already show the settled screen are dropped
- * ([movingPart]): only the motion is kept. The screen on which the steps run is sampled the same
- * way from its launch until it first settles ([TraceCapture.initialFrames]): an entry transition.
- * The steps that the gesture fallback replays or replaces record no frames while they settle (a
+ * records no frame, and the frames at the end that already show the settled screen are dropped (
+ * [movingPart]): only the motion is kept. The screen on which the steps run is sampled the same way
+ * from its launch until it first settles ([TraceCapture.initialFrames]): an entry transition. The
+ * steps that the gesture fallback replays or replaces record no frames while they settle (a
  * replacing swipe or drag still records the frames of its gesture). With
  * [FrameSampling.infiniteAnimations] and [TraceClock.runInfiniteAnimations], infinite Compose
  * animations run from the launch of that screen and from each step's action until the screen
@@ -190,23 +189,23 @@ object TraceRunner {
    *
    * @param clock the clock that touches, gestures, and settling move; see [TraceClock].
    * @param framePending whether a frame of a View is requested and has not run, for example
-   *   `ShadowChoreographer.getNextVsyncTimeNanos() > 0` with a paused `ShadowChoreographer` under
-   *   Robolectric (see [ScreenSettle.settleBounded]); Compose frames are detected by the runner.
+   * `ShadowChoreographer.getNextVsyncTimeNanos() > 0` with a paused `ShadowChoreographer` under
+   * Robolectric (see [ScreenSettle.settleBounded]); Compose frames are detected by the runner.
    * @param settleHeld settles the screen while a pointer is held down, without moving the clock.
    * @param excluded the View classes not to verify in every capture of the trace, as in
-   *   [ScreenCapture.capture]: by default [Exclusions.DEFAULT_CLASSES] (`WebView`, Play services
-   *   `MapView`, `SurfaceView`, `TextureView`, CameraX `PreviewView`, Play services `AdView` and
-   *   `BaseAdView`, and their subclasses), which draw nothing the capture can read. A listed View
-   *   is recorded as an excluded region, honored by the diff only where both screens declare one,
-   *   and always listed in the report. Pass the same list for both screens; see [Exclusions].
+   * [ScreenCapture.capture]: by default [Exclusions.DEFAULT_CLASSES] (`WebView`, Play services
+   * `MapView`, `SurfaceView`, `TextureView`, CameraX `PreviewView`, Play services `AdView` and
+   * `BaseAdView`, and their subclasses), which draw nothing the capture can read. A listed View is
+   * recorded as an excluded region, honored by the diff only where both screens declare one, and
+   * always listed in the report. Pass the same list for both screens; see [Exclusions].
    * @param strict ignore every declared exclusion in every capture of the trace, as in
-   *   [ScreenCapture.capture].
+   * [ScreenCapture.capture].
    * @param imageCandidates the drawables that images are named after in the initial capture, as in
-   *   [ScreenCapture.capture]; for reports only.
+   * [ScreenCapture.capture]; for reports only.
    * @param awaitIdle runs before every idle of the looper while the screen settles, and before each
-   *   frame while a finger is held down (a long click's hold, a swipe or drag; see
-   *   [ActionExecutor.execute]): waits until the app's background work is done, for example its
-   *   executors drained, so that its results reach the main thread. It must not move the clock.
+   * frame while a finger is held down (a long click's hold, a swipe or drag; see
+   * [ActionExecutor.execute]): waits until the app's background work is done, for example its
+   * executors drained, so that its results reach the main thread. It must not move the clock.
    * @param screenshots where the screenshots of the trace go, or `null` to take none.
    */
   fun run(
@@ -320,9 +319,7 @@ object TraceRunner {
               migratedRoots = probeScenario.migratedRoots,
               strict = strict,
               extras = extras,
-            ) {
-              settle(probeScenario.root)
-            }
+            ) { settle(probeScenario.root) }
           } catch (e: AppExceptions.AppException) {
             opening = e.thrown
             null
@@ -364,9 +361,23 @@ object TraceRunner {
       if (extras.frames?.infiniteAnimations == true) clock.runInfiniteAnimations else null
     val setInfiniteAnimationsRunning = { running: Boolean -> runInfinite?.invoke(running) }
     val settle = { root: View ->
-      setInfiniteAnimationsRunning(false)
-      AppExceptions.app {
-        settleBounded(root, WindowFocus.following(clock, root), framePending, awaitIdle)
+      val focusedClock = WindowFocus.following(clock, root)
+      val fixedDuration = extras.settleDurationMs
+      if (fixedDuration != null) {
+        AppExceptions.app {
+          ScreenSettle.settleForDuration(
+            root = root,
+            idleAtCurrentTime = {
+              awaitIdle()
+              focusedClock.idleAtCurrentTime()
+            },
+            advanceFrame = { focusedClock.advance(FRAME_MS) },
+            durationMs = fixedDuration,
+          )
+        }
+      } else {
+        setInfiniteAnimationsRunning(false)
+        AppExceptions.app { settleBounded(root, focusedClock, framePending, awaitIdle) }
       }
     }
     val probedOpening =
@@ -467,9 +478,10 @@ object TraceRunner {
         initialShot?.recycle()
         return notOpened(name, actions, initial, openingFailed)
       }
-      val initialScreenshot = initialShot?.let {
-        write(checkNotNull(screenshots) { "A screenshot without a sink" }, name, null, it)
-      }
+      val initialScreenshot =
+        initialShot?.let {
+          write(checkNotNull(screenshots) { "A screenshot without a sink" }, name, null, it)
+        }
       val steps = ArrayList<StepCapture>(actions.size)
       var stopped = false
       for ((index, action) in actions.withIndex()) {
@@ -570,8 +582,7 @@ object TraceRunner {
     scenarioFactory: () -> TraceScenario,
     exceptions: AppExceptions.Scope,
   ): StepRun {
-    if (
-      fallback == null ||
+    if (fallback == null ||
         before == null ||
         first.step.exception != null ||
         !first.step.targetResolved ||
@@ -615,8 +626,9 @@ object TraceRunner {
         val unusedPrefixEffects = SideEffectCollector.collect(retry.sideEffectSource)
         val triedRun = if (replayed) run(retry, alternative, screenshots != null) else null
         val tried = triedRun?.step
-        if (
-          tried != null && tried.exception == null && fallback.responded(alternative, before, tried)
+        if (tried != null &&
+            tried.exception == null &&
+            fallback.responded(alternative, before, tried)
         ) {
           adopted = true
           state.scenario.close()

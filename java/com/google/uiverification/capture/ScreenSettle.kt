@@ -40,15 +40,15 @@ import androidx.compose.ui.platform.compositionContext
  * Every View that changes calls `invalidate()` or `requestLayout()`, and both mark the ancestors up
  * to the window's root View ([View.isDirty], [View.isLayoutRequested]), so the root's flags tell
  * whether anything is pending. A Compose state change marks no View until it is recomposed, so the
- * recomposers of the windows are also asked whether they have work pending
- * ([Recomposer.hasPendingWork]), after the state changes made outside a composition (by a text
- * probe or a click handler) are sent to them ([Snapshot.sendApplyNotifications]) rather than left
- * for Compose to send later. A recomposition that never runs, for example because Compose's main
- * thread dispatcher is stuck after an earlier Robolectric test in the same JVM, then makes the
- * screen not settled instead of captured stale. A screen is every window of the activity
- * ([ScreenWindows]): a dialog or a popup has a root View of its own, which is drawn and checked
- * like the activity's, and the windows are listed again on each pass, since a draw can show a new
- * one. `ScreenSettleTest` checks this against the drawn pixels.
+ * recomposers of the windows are also asked whether they have work pending (
+ * [Recomposer.hasPendingWork]), after the state changes made outside a composition (by a text probe
+ * or a click handler) are sent to them ([Snapshot.sendApplyNotifications]) rather than left for
+ * Compose to send later. A recomposition that never runs, for example because Compose's main thread
+ * dispatcher is stuck after an earlier Robolectric test in the same JVM, then makes the screen not
+ * settled instead of captured stale. A screen is every window of the activity ([ScreenWindows]): a
+ * dialog or a popup has a root View of its own, which is drawn and checked like the activity's, and
+ * the windows are listed again on each pass, since a draw can show a new one. `ScreenSettleTest`
+ * checks this against the drawn pixels.
  */
 object ScreenSettle {
 
@@ -61,14 +61,14 @@ object ScreenSettle {
    * and changes nothing but what is pending.
    *
    * @param idle waits until the main looper is idle, for example
-   *   `shadowOf(Looper.getMainLooper()).idle()` under Robolectric. It must also run the clock that
-   *   drives the screen's animations: under a `ComposeTestRule`, Compose animations run on the
-   *   rule's clock, so pass the rule's `waitForIdle` (see docs/capture_timing.md). A Compose
-   *   `Popup` needs the rule's clock too: it watches its anchor on every frame with an animation
-   *   that never ends, which Robolectric's unbounded `idle()` never returns from. Without a rule,
-   *   use [settleBounded], which cannot hang on an endless animation.
+   * `shadowOf(Looper.getMainLooper()).idle()` under Robolectric. It must also run the clock that
+   * drives the screen's animations: under a `ComposeTestRule`, Compose animations run on the rule's
+   * clock, so pass the rule's `waitForIdle` (see docs/capture_timing.md). A Compose `Popup` needs
+   * the rule's clock too: it watches its anchor on every frame with an animation that never ends,
+   * which Robolectric's unbounded `idle()` never returns from. Without a rule, use [settleBounded],
+   * which cannot hang on an endless animation.
    * @return `false` if the screen still had pending work after [maxPasses] passes, for example a
-   *   View that asks for a draw whenever it is drawn; a capture of it is not reliable.
+   * View that asks for a draw whenever it is drawn; a capture of it is not reliable.
    */
   fun settle(root: View, idle: () -> Unit, maxPasses: Int = MAX_PASSES): Boolean =
     settlePasses(root, idle, maxPasses, stillPending = { false })
@@ -121,7 +121,7 @@ object ScreenSettle {
    * @param advanceFrame advances the clock by one frame and runs what becomes due.
    * @param framePending whether a frame is requested and has not run yet.
    * @return `true` if, after a pass, every window is settled and no frame is requested; `false` if
-   *   that is not so after [maxPasses] passes.
+   * that is not so after [maxPasses] passes.
    */
   fun settleBounded(
     root: View,
@@ -183,6 +183,42 @@ object ScreenSettle {
   }
 
   /**
+   * Advances the virtual clock by [durationMs] milliseconds in frame steps, drawing dirty windows
+   * and idling after each frame, then flushes layout and drawing at the resulting timestamp without
+   * moving the clock further ([settleHeld]).
+   *
+   * Used in Compose-to-Compose regression captures for screens with an app-driven infinite loop
+   * (for example `LaunchedEffect { while (true) { animatable.animateTo(...) } }`) that never stops
+   * requesting frames under [settleBounded]: both sides run on the same virtual clock, so advancing
+   * by an equal duration captures both screens at the same animation instant.
+   *
+   * @return `true` if layout converged at the target timestamp without the clock moving during the
+   * final flush.
+   */
+  fun settleForDuration(
+    root: View,
+    idleAtCurrentTime: () -> Unit,
+    advanceFrame: () -> Unit,
+    durationMs: Long,
+  ): Boolean {
+    require(durationMs >= 0L) { "durationMs must not be negative: $durationMs" }
+    val startMs = SystemClock.uptimeMillis()
+    Snapshot.sendApplyNotifications()
+    idleAtCurrentTime()
+    drawDirtyWindows(root)
+    var steps = 0
+    val maxSteps = (durationMs / 16L).toInt() + 4
+    while (SystemClock.uptimeMillis() - startMs < durationMs && steps < maxSteps) {
+      advanceFrame()
+      drawDirtyWindows(root)
+      Snapshot.sendApplyNotifications()
+      idleAtCurrentTime()
+      steps++
+    }
+    return settleHeld(root, idleAtCurrentTime)
+  }
+
+  /**
    * Runs passes of [settle] until every window of the screen of [root] is settled and
    * [stillPending] is `false` after a pass, or [unchanged] says that the pass's last idle ended on
    * a screen that no longer changes, at most [maxPasses] of them, and returns whether that
@@ -208,8 +244,9 @@ object ScreenSettle {
       if (unchanged()) return true
       var settled = true
       for (window in ScreenWindows.of(root)) {
-        if (
-          window.root.isLayoutRequested || window.root.isDirty || recompositionPending(window.root)
+        if (window.root.isLayoutRequested ||
+            window.root.isDirty ||
+            recompositionPending(window.root)
         ) {
           settled = false
           break
@@ -249,8 +286,8 @@ object ScreenSettle {
    *
    * During a held gesture (a mid-swipe or mid-drag capture), advancing the virtual clock would
    * misfire long-press timers (`ViewConfiguration.getLongPressTimeout`) or decay gesture velocity.
-   * Each pass runs [idleAtCurrentTime], lays out each window whose root has a View layout pending
-   * ([layOutWindow]), draws the root View of each window in software (which runs Compose
+   * Each pass runs [idleAtCurrentTime], lays out each window whose root has a View layout pending (
+   * [layOutWindow]), draws the root View of each window in software (which runs Compose
    * `dispatchDraw` and `measureAndLayout` synchronously at the current timestamp), and runs
    * [idleAtCurrentTime] again. It stops early as soon as no window requests a layout or a draw, or
    * after [MAX_PASSES] passes if no window has [View.isLayoutRequested] (since a pressed drawable
@@ -273,9 +310,9 @@ object ScreenSettle {
    * pass `shadowOf(Looper.getMainLooper()).idleFor(Duration.ZERO)` as [idleAtCurrentTime].
    *
    * @param idleAtCurrentTime drains tasks already due at the current [SystemClock.uptimeMillis]
-   *   without advancing the clock.
+   * without advancing the clock.
    * @return `true` if no window has [View.isLayoutRequested] after settling and
-   *   [SystemClock.uptimeMillis] did not change; `false` otherwise.
+   * [SystemClock.uptimeMillis] did not change; `false` otherwise.
    */
   fun settleHeld(root: View, idleAtCurrentTime: () -> Unit): Boolean {
     val startTime = SystemClock.uptimeMillis()
@@ -292,8 +329,9 @@ object ScreenSettle {
       if (SystemClock.uptimeMillis() != startTime) return false
       var clean = true
       for (window in ScreenWindows.of(root)) {
-        if (
-          window.root.isLayoutRequested || window.root.isDirty || recompositionPending(window.root)
+        if (window.root.isLayoutRequested ||
+            window.root.isDirty ||
+            recompositionPending(window.root)
         ) {
           clean = false
           break

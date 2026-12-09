@@ -131,13 +131,20 @@ When `settle` returns `true`:
     ([regression_motion.md](regression_motion.md#infinite-animations)).
     Robolectric runs an endless View `ValueAnimator` only once, so it ends.
 *   **The trace runner always settles with a bounded idle.** A frame loop that
-    is not an infinite animation (a `withFrameNanos` loop in an effect, a View
-    that asks for a frame each time it is drawn) is never idle, so neither
+    is not an infinite animation (a `withFrameNanos` loop in an effect, a
+    `LaunchedEffect { while (true) { animatable.animateTo(...) } }` loop, or a
+    View that asks for a frame each time it is drawn) is never idle, so neither
     Robolectric's `idle()` nor the rule's `waitForIdle`, which waits until
     Compose is idle, returns normally. `TraceRunner` therefore settles each
     step, and the probe of the initial screen, with `settleBounded`, moving
     only its `TraceClock`: `idleAtCurrentTime`, then one 16 ms frame of
-    `advance` at a time while a frame is pending. A frame is pending when the
+    `advance` at a time while a frame is pending. In a Compose-to-Compose
+    regression capture (`ui_verification.comparison=compose-to-compose`), an
+    opt-in fixed settle duration (`ui_verification.settle_duration_ms`,
+    `ScreenSettle.settleForDuration`) advances the virtual clock by that fixed
+    duration and flushes layout and drawing at the resulting timestamp so both
+    sides are compared at equal virtual time instead of failing as unsettled
+    ([regression_motion.md](regression_motion.md#continuous-animations)). A frame is pending when the
     harness says so (`ShadowChoreographer.getNextVsyncTimeNanos() > 0` with
     `ShadowChoreographer` paused for the whole test) or when a running Compose
     `Recomposer` has pending work (`Recomposer.runningRecomposers`,

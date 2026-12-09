@@ -17,7 +17,6 @@
 package com.google.uiverification.diff
 
 import com.google.errorprone.annotations.CanIgnoreReturnValue
-
 import java.io.File
 import java.io.PrintStream
 import java.util.IdentityHashMap
@@ -71,8 +70,8 @@ object VerifierConfigFile {
   }
 
   /**
-   * A run option that the file may set: its system property [property], what its value must be
-   * ([kind], and [choices] for [Kind.CHOICE], given as comma-separated [choiceNames]), and its
+   * A run option that the file may set: its system property [property], what its value must be (
+   * [kind], and [choices] for [Kind.CHOICE], given as comma-separated [choiceNames]), and its
    * default as the example file writes it.
    */
   enum class RunKey(
@@ -102,6 +101,7 @@ object VerifierConfigFile {
     FRAMES_MAX("ui_verification.frames.max", Kind.POSITIVE_INT, "20"),
     FRAMES_INFINITE("ui_verification.frames.infinite", Kind.BOOLEAN, "true"),
     COMPARISON("ui_verification.comparison", Kind.CHOICE, "", "compose-to-compose"),
+    SETTLE_DURATION_MS("ui_verification.settle_duration_ms", Kind.NON_NEGATIVE_INT, ""),
     REAL_VIEW_ANIMATIONS("ui_verification.real_view_animations", Kind.BOOLEAN, "false"),
     GESTURE_PROBES("ui_verification.gesture_probes", Kind.BOOLEAN, "false"),
     LEGACY_DIR("ui_verification.legacy_dir", Kind.PATH, ""),
@@ -151,8 +151,8 @@ object VerifierConfigFile {
    * earlier file set and that nobody changed since are removed first, so that they are not taken
    * for `-D` options that win over the new file.
    *
-   * The capture test, the diff test, and `equivalence_matcher` call it before they read any option; code that
-   * reads the options elsewhere calls it first too.
+   * The capture test, the diff test, and `equivalence_matcher` call it before they read any option;
+   * code that reads the options elsewhere calls it first too.
    */
   @CanIgnoreReturnValue
   @Synchronized
