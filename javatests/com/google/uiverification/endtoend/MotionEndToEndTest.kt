@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
@@ -34,23 +35,34 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.DragSpec
 import com.google.uiverification.aspect.FrameCapture
 import com.google.uiverification.aspect.TextAspect
@@ -60,13 +72,17 @@ import com.google.uiverification.aspect.UiAction
 import com.google.uiverification.aspect.UiTarget
 import com.google.uiverification.capture.CaptureExtras
 import com.google.uiverification.capture.FrameSampling
+import com.google.uiverification.capture.TraceRunner
 import com.google.uiverification.capture.TraceScenario
 import com.google.uiverification.capture.compose.LayoutNodeBridge
 import com.google.uiverification.diff.Diff
 import com.google.uiverification.diff.FrameDiff
+import com.google.uiverification.diff.ReportText
+import com.google.uiverification.diff.TraceDiff
 import com.google.uiverification.diff.Verdict
 import kotlin.math.roundToInt
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -249,6 +265,54 @@ class MotionEndToEndTest {
     assertThat(trace.steps.single().frames).hasSize(5)
   }
 
+  /**
+   * An app-driven `LaunchedEffect { while (true) { animatable.animateTo(...) } }` loop is not
+   * cancelled by `InfiniteAnimationPolicy`, so bounded settling leaves every step `UNVERIFIED`.
+   * With `settleDurationMs` in a Compose-to-Compose comparison, both sides advance by the same
+   * virtual duration: an equivalent `background` vs `drawBehind` pair matches, while a frozen
+   * animation mutant is `UNMATCHED`.
+   */
+  @Test
+  fun continuousAnimatableLoop_capturesAtEqualVirtualTimeInComposeToCompose() {
+    assertThrows(IllegalArgumentException::class.java) { CaptureExtras(settleDurationMs = 160L) }
+
+    val unsettled =
+      harness.run(
+        "loop",
+        listOf(SHOW),
+        extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE),
+      ) { continuousAnimatableLoop(it, useDrawBehind = false, frozen = false) }
+    assertThat(unsettled.steps.single().unverifiedReason).isEqualTo(TraceRunner.STEP_DID_NOT_SETTLE)
+
+    val fixedClock =
+      CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, settleDurationMs = 160L)
+    val base =
+      harness.run("loop", listOf(SHOW), extras = fixedClock) {
+        continuousAnimatableLoop(it, useDrawBehind = false, frozen = false)
+      }
+    val equivalent =
+      harness.run("loop", listOf(SHOW), extras = fixedClock) {
+        continuousAnimatableLoop(it, useDrawBehind = true, frozen = false)
+      }
+    val mutant =
+      harness.run("loop", listOf(SHOW), extras = fixedClock) {
+        continuousAnimatableLoop(it, useDrawBehind = true, frozen = true)
+      }
+
+    assertThat(base.steps.single().settled).isNotNull()
+    assertThat(base.steps.single().unverifiedReason).isNull()
+    val matched = TraceDiff.diff(base, equivalent)
+    assertWithMessage(ReportText.summary(matched))
+      .that(matched.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+    assertWithMessage(ReportText.summary(matched)).that(matched.verdict).isEqualTo(Verdict.MATCHED)
+
+    val diff = TraceDiff.diff(base, mutant)
+    assertWithMessage(ReportText.summary(diff))
+      .that(diff.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+  }
+
   @Test
   fun infiniteComposeAnimationRunsWhileFramesAreSampledAndStopsToSettle() {
     val sampling = FrameSampling(intervalMs = 48, max = 14)
@@ -328,8 +392,7 @@ class MotionEndToEndTest {
       .filterIsInstance<TextAspect>()
       .firstOrNull { it.text == text }
       ?.bounds
-      ?.left
-      ?.roundToInt()
+      ?.left?.roundToInt()
 
   /** "Show" slides "PANEL" in from [fraction] of its width, fading it in, over 300 ms. */
   private fun slidingPanel(activity: ComponentActivity, fraction: Float): TraceScenario =
@@ -344,9 +407,7 @@ class MotionEndToEndTest {
               slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { width ->
                 (width * fraction).roundToInt()
               } + fadeIn(tween(DURATION_MS, easing = LinearEasing)),
-          ) {
-            Text(PANEL)
-          }
+          ) { Text(PANEL) }
         }
       }
     )
@@ -367,9 +428,7 @@ class MotionEndToEndTest {
           AnimatedVisibility(
             visible = shown,
             enter = fadeIn(tween(DURATION_MS, easing = LinearEasing)),
-          ) {
-            Text(PANEL)
-          }
+          ) { Text(PANEL) }
         }
       }
     )
@@ -384,9 +443,7 @@ class MotionEndToEndTest {
           AnimatedVisibility(
             visibleState = state,
             enter = slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { it },
-          ) {
-            Text("ENTERING")
-          }
+          ) { Text("ENTERING") }
         }
       }
     )
@@ -468,6 +525,43 @@ class MotionEndToEndTest {
               )
             Text("PULSE", Modifier.offset { IntOffset(x.roundToInt(), 0) })
           }
+        }
+      }
+    )
+
+  /**
+   * An app-driven `LaunchedEffect { while (true) { animateTo(...) } }` loop that changes a box's
+   * color continuously, plus a clickable counter so a trace step exercises interaction too.
+   */
+  private fun continuousAnimatableLoop(
+    activity: ComponentActivity,
+    useDrawBehind: Boolean,
+    frozen: Boolean,
+  ): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val progress = remember { Animatable(0f) }
+        var clicks by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+          while (true) {
+            progress.animateTo(1f, tween(320, easing = LinearEasing))
+            progress.animateTo(0f, tween(320, easing = LinearEasing))
+          }
+        }
+        val colorFor: () -> Color = {
+          val t = if (frozen) 0f else progress.value
+          lerp(Color(0xFF1E88E5), Color(0xFFE53935), t)
+        }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { clicks++ })
+          Text("Clicks: $clicks")
+          val boxModifier =
+            if (useDrawBehind) {
+              Modifier.size(80.dp).drawBehind { drawRect(colorFor()) }
+            } else {
+              Modifier.size(80.dp).background(colorFor())
+            }
+          Box(boxModifier)
         }
       }
     )

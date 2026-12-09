@@ -24,14 +24,20 @@ import com.google.uiverification.aspect.Comparison
  * captures).
  *
  * @property screenshots whether each trace records a screenshot of its initial screen and of every
- *   settled step ([Screenshots], docs/screenshots.md). Screenshots are for people: the diff never
- *   reads them.
+ * settled step ([Screenshots], docs/screenshots.md). Screenshots are for people: the diff never
+ * reads them.
  * @property frames whether, and how, each step records frames of its screen while it moves, or
- *   `null` for none ([FrameSampling]).
- * @property comparison what every capture asserts about the screen it is compared with
- *   ([CaptureResult.comparison]), or `null` for no assertion. A capture records
- *   [Comparison.COMPOSE_TO_COMPOSE] only when its screen has a Compose node, so that a screen with
- *   no Compose content never claims to be compared as one.
+ * `null` for none ([FrameSampling]).
+ * @property comparison what every capture asserts about the screen it is compared with (
+ * [CaptureResult.comparison]), or `null` for no assertion. A capture records
+ * [Comparison.COMPOSE_TO_COMPOSE] only when its screen has a Compose node, so that a screen with no
+ * Compose content never claims to be compared as one.
+ * @property settleDurationMs when set, captures each screen after advancing the virtual clock by
+ * this many milliseconds instead of waiting for every animation to finish (
+ * [ScreenSettle.settleForDuration], docs/regression_motion.md, "Continuous animations"). Valid only
+ * when [comparison] is [Comparison.COMPOSE_TO_COMPOSE], where both sides run on the same virtual
+ * clock: screens with an app-driven infinite loop (such as `LaunchedEffect { while (true) {
+ * animatable.animateTo(...) } }`) otherwise never settle and make every step `UNVERIFIED`.
  */
 data class CaptureExtras(
   val accessibility: Boolean = false,
@@ -39,7 +45,19 @@ data class CaptureExtras(
   val screenshots: Boolean = false,
   val frames: FrameSampling? = null,
   val comparison: Comparison? = null,
+  val settleDurationMs: Long? = null,
 ) {
+  init {
+    if (settleDurationMs != null) {
+      require(settleDurationMs >= 0L) {
+        "The settle duration must not be negative: $settleDurationMs"
+      }
+      require(comparison == Comparison.COMPOSE_TO_COMPOSE) {
+        "settleDurationMs requires comparison=${Comparison.COMPOSE_TO_COMPOSE.jsonName}"
+      }
+    }
+  }
+
   companion object {
     val NONE = CaptureExtras()
   }
@@ -52,13 +70,13 @@ data class CaptureExtras(
  * against itself; the frames never decide a verdict.
  *
  * @property intervalMs the clock between two frames. The clock moves by frames of 16 ms, so a frame
- *   is taken at the first frame at or after each multiple of it (48 ms: every third frame).
+ * is taken at the first frame at or after each multiple of it (48 ms: every third frame).
  * @property max the most frames of one step.
  * @property infiniteAnimations whether infinite Compose animations run while frames are sampled,
- *   from a step's action (or the screen's launch) until the step settles, where a Compose test rule
- *   would stop them (docs/regression_motion.md, "Infinite animations"). Needs a clock that can let
- *   them run ([TraceClock.runInfiniteAnimations]). The settle stops them, so the settled screen
- *   shows them where they were then; one that stopped stays there until it is composed again.
+ * from a step's action (or the screen's launch) until the step settles, where a Compose test rule
+ * would stop them (docs/regression_motion.md, "Infinite animations"). Needs a clock that can let
+ * them run ([TraceClock.runInfiniteAnimations]). The settle stops them, so the settled screen shows
+ * them where they were then; one that stopped stays there until it is composed again.
  */
 data class FrameSampling(
   val intervalMs: Long = DEFAULT_INTERVAL_MS,

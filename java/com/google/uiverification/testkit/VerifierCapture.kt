@@ -88,8 +88,8 @@ import org.robolectric.shadows.ShadowView
 import org.robolectric.shadows.ShadowViewRootImpl
 
 /**
- * Captures the screens of [VerifierSeam]s under a compose test rule and writes them to files
- * ([CaptureFiles]): under each display profile, the screen as it opens and every trace.
+ * Captures the screens of [VerifierSeam]s under a compose test rule and writes them to files (
+ * [CaptureFiles]): under each display profile, the screen as it opens and every trace.
  *
  * The rule must be a v2 `createAndroidComposeRule`, whose `mainClock` drives the Compose content of
  * every activity of the test: the clock of the traces moves Robolectric's looper and `mainClock`
@@ -230,10 +230,10 @@ class VerifierCapture(private val rule: ComposeTestRule) {
    * (one subdirectory per profile), and returns them.
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
-   *   must not count); the diff then needs strict captures of both apps.
+   * must not count); the diff then needs strict captures of both apps.
    * @param profiles the display profiles to capture; by default (`null`)
-   *   [VerifierCaptureTest.defaultProfiles] with the profiles of [seam], read after the
-   *   configuration file is installed, so that its `ui_verification.profiles` counts.
+   * [VerifierCaptureTest.defaultProfiles] with the profiles of [seam], read after the configuration
+   * file is installed, so that its `ui_verification.profiles` counts.
    * @param shard the trace shard to capture; by default [VerifierCaptureTest.defaultShard].
    */
   fun capture(
@@ -443,17 +443,17 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     )
 
   /**
-   * The warnings of the facts that differed between the two legacy replays of [captures]
-   * ([LegacyReplays.warnings]), or none when the capture made no second replay.
+   * The warnings of the facts that differed between the two legacy replays of [captures] (
+   * [LegacyReplays.warnings]), or none when the capture made no second replay.
    */
   private fun replayWarnings(captures: ProfileCaptures): List<String> =
     captures.nondeterminism?.let { LegacyReplays.warnings(it) }.orEmpty()
 
   /**
    * Writes the trace coverage report of [captures] (docs/trace_coverage.md) into [profileDir],
-   * after the warnings of the facts that differed between the two legacy replays
-   * ([replayWarnings]), so that a developer sees them instead of only their mask in the diff. The
-   * report never fails a capture: an error of the analysis is written to `coverage.txt` instead.
+   * after the warnings of the facts that differed between the two legacy replays ([replayWarnings]
+   * ), so that a developer sees them instead of only their mask in the diff. The report never fails
+   * a capture: an error of the analysis is written to `coverage.txt` instead.
    */
   private fun writeCoverage(
     profileDir: File,
@@ -859,8 +859,8 @@ class VerifierCapture(private val rule: ComposeTestRule) {
   )
 
   /**
-   * The coverage exploration of a seam whose traces are all hand-written
-   * ([COVERAGE_EXPLORE_PROPERTY]): reports [score] (of the seam's traces under [profile], against
+   * The coverage exploration of a seam whose traces are all hand-written (
+   * [COVERAGE_EXPLORE_PROPERTY]): reports [score] (of the seam's traces under [profile], against
    * [exploration] of the first profile) and, for the [first] profile, writes the exploration and
    * the traces the depth policy still needs, each cut before its first step that does not run on
    * one of [profiles] ([checkSuggested]).
@@ -985,8 +985,8 @@ class VerifierCapture(private val rule: ComposeTestRule) {
    * Replays the suggested [traces] once on each of [profiles] and finds each one's first step that
    * did not run as planned there ([SuggestedTraceCheck]). On the first profile, where the traces
    * were planned, a trace is cut before that step; every other profile replays the traces as the
-   * first profile kept them, and limits a trace to the steps before that step there
-   * ([UiTrace.stepsOn]), so that what runs on the first profile does not depend on the others. The
+   * first profile kept them, and limits a trace to the steps before that step there (
+   * [UiTrace.stepsOn]), so that what runs on the first profile does not depend on the others. The
    * qualifiers are set back to the first profile's afterwards.
    */
   internal fun checkSuggested(
@@ -1277,8 +1277,8 @@ class VerifierCapture(private val rule: ComposeTestRule) {
 
   /**
    * The traces of the input cases of [seam] ([VerifierSeam.inputCases]): for each case, its values
-   * typed on a fresh screen (after its seed), then each commit action of the filled form
-   * ([TraceExplorer.commitActions]: clicks and toggles outside list rows, the IME action of the
+   * typed on a fresh screen (after its seed), then each commit action of the filled form (
+   * [TraceExplorer.commitActions]: clicks and toggles outside list rows, the IME action of the
    * focused field), one trace per commit, named `auto_case_<name>_<k>`, or a single commit-less
    * trace `auto_case_<name>_0` when the filled form offers no commit action. A case whose values do
    * not all resolve gets no trace.
@@ -1316,9 +1316,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       val filled = probe.steps.lastOrNull()?.settled
       if (!resolved || filled == null) {
         // A configuration problem of the seam, not a result: to standard error, as a warning.
-        logger.warning(
-          "ui_verification: input case ${case.name} does not resolve; no trace"
-        )
+        logger.warning("ui_verification: input case ${case.name} does not resolve; no trace")
         continue
       }
       val commits =
@@ -1500,9 +1498,10 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         var grew = true
         while (grew) {
           val tokens = owned.mapNotNull { it.windowToken }.toSet()
-          val anchored = roots.filter {
-            it !in owned && (it.layoutParams as? WindowManager.LayoutParams)?.token in tokens
-          }
+          val anchored =
+            roots.filter {
+              it !in owned && (it.layoutParams as? WindowManager.LayoutParams)?.token in tokens
+            }
           grew = owned.addAll(anchored)
         }
         for (root in owned) {
@@ -1579,12 +1578,12 @@ class VerifierCapture(private val rule: ComposeTestRule) {
   }
 
   /**
-   * Where the screenshots of a profile go when [extras] asks for them
-   * ([CaptureExtras.screenshots]), or `null`. Only the traces whose captures are written take
-   * screenshots: the screen as it opens, the second replay of an explore capture, explorations, and
-   * suggested-trace checks take none. An unsharded capture first deletes the screenshots that an
-   * earlier capture left in [profileDir]; the shards of one capture write into the same directory
-   * and leave each other's alone.
+   * Where the screenshots of a profile go when [extras] asks for them ([CaptureExtras.screenshots]
+   * ), or `null`. Only the traces whose captures are written take screenshots: the screen as it
+   * opens, the second replay of an explore capture, explorations, and suggested-trace checks take
+   * none. An unsharded capture first deletes the screenshots that an earlier capture left in
+   * [profileDir]; the shards of one capture write into the same directory and leave each other's
+   * alone.
    */
   private fun screenshotSink(
     profileDir: File,
@@ -1656,9 +1655,9 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     const val SCREEN = "screen"
 
     /**
-     * The system property that selects the auto-trace mode of a seam with
-     * [VerifierSeam.autoTraces]: [EXPLORE] explores the (legacy) screen and writes
-     * `autotraces.json`; any other value replays persisted traces (docs/trace_explorer.md).
+     * The system property that selects the auto-trace mode of a seam with [VerifierSeam.autoTraces]
+     * : [EXPLORE] explores the (legacy) screen and writes `autotraces.json`; any other value
+     * replays persisted traces (docs/trace_explorer.md).
      */
     const val AUTOTRACES_PROPERTY = "ui_verification.autotraces"
 
@@ -1722,9 +1721,8 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     private const val REPLAY = "replay"
 
     /**
-     * The time between the starts of two scenarios, in ms of the clock
-     * ([SystemClock.uptimeMillis]): one hour, longer than any scenario runs (a step settles within
-     * 9.6 s).
+     * The time between the starts of two scenarios, in ms of the clock ([SystemClock.uptimeMillis]
+     * ): one hour, longer than any scenario runs (a step settles within 9.6 s).
      */
     const val SCENARIO_PERIOD_MS = 3_600_000L
 
@@ -1774,15 +1772,15 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         ConfigurationRegistry.get(GraphicsMode.Mode::class.java) == GraphicsMode.Mode.NATIVE
 
     /**
-     * Runs the legacy View animations (`View.startAnimation`) of the windows as a device does
-     * ([on]), or as Robolectric does by default (not [on]), with [REAL_VIEW_ANIMATIONS_PROPERTY].
+     * Runs the legacy View animations (`View.startAnimation`) of the windows as a device does ([on]
+     * ), or as Robolectric does by default (not [on]), with [REAL_VIEW_ANIMATIONS_PROPERTY].
      *
      * By default Robolectric steps such an animation on its own Choreographer callbacks
      * (`ShadowView.AnimationRunner`) and clears it at its end without calling
      * `View.onAnimationStart` and `View.onAnimationEnd`, where Views such as `SwipeRefreshLayout`'s
      * spinner act (it calls the `OnRefreshListener` there). On a device a View animation runs in
-     * the View's draw, which calls both. Robolectric's own switches, its real draw traversals
-     * ([REAL_DRAW_TRAVERSALS_PROPERTY]) and real View animations
+     * the View's draw, which calls both. Robolectric's own switches, its real draw traversals (
+     * [REAL_DRAW_TRAVERSALS_PROPERTY]) and real View animations
      * (`ShadowView.setUseRealViewAnimations`), draw every window on each frame and run the
      * animation there, as a device does; real View animations alone draw nothing.
      * [realViewAnimations] checks the API level and the graphics they need, and the scenario's
@@ -2013,17 +2011,25 @@ abstract class VerifierCaptureTest {
     const val FRAMES_MAX_PROPERTY = "ui_verification.frames.max"
 
     /**
-     * `false` to keep infinite Compose animations stopped while frames are sampled
-     * ([FrameSampling.infiniteAnimations]); they run by default.
+     * `false` to keep infinite Compose animations stopped while frames are sampled (
+     * [FrameSampling.infiniteAnimations]); they run by default.
      */
     const val FRAMES_INFINITE_PROPERTY = "ui_verification.frames.infinite"
 
     /**
-     * The system property that asserts what every capture is compared with
-     * ([CaptureExtras.comparison]): `compose-to-compose` for a regression check of a Compose screen
+     * The system property that asserts what every capture is compared with (
+     * [CaptureExtras.comparison]): `compose-to-compose` for a regression check of a Compose screen
      * against itself (docs/diff.md, "Compose-to-Compose comparisons"); unset for a migration.
      */
     const val COMPARISON_PROPERTY = "ui_verification.comparison"
+
+    /**
+     * The system property that, set to a non-negative number of milliseconds in a
+     * `compose-to-compose` capture, advances the virtual clock by that fixed duration instead of
+     * waiting for every animation to settle ([CaptureExtras.settleDurationMs],
+     * docs/regression_motion.md, "Continuous animations").
+     */
+    const val SETTLE_DURATION_MS_PROPERTY = "ui_verification.settle_duration_ms"
 
     /**
      * The system property that selects a comma-separated subset of display profiles by name, e.g.
@@ -2156,12 +2162,14 @@ abstract class VerifierCaptureTest {
                 requireNotNull(value.trim().toLongOrNull()) {
                   "-D$FRAMES_INTERVAL_PROPERTY='$value' is not a number of milliseconds"
                 }
-              } ?: FrameSampling.DEFAULT_INTERVAL_MS,
+              }
+                ?: FrameSampling.DEFAULT_INTERVAL_MS,
               System.getProperty(FRAMES_MAX_PROPERTY)?.let { value ->
                 requireNotNull(value.trim().toIntOrNull()) {
                   "-D$FRAMES_MAX_PROPERTY='$value' is not a number of frames"
                 }
-              } ?: FrameSampling.DEFAULT_MAX,
+              }
+                ?: FrameSampling.DEFAULT_MAX,
               infiniteAnimations = System.getProperty(FRAMES_INFINITE_PROPERTY) != "false",
             )
           },
@@ -2172,6 +2180,15 @@ abstract class VerifierCaptureTest {
                 Comparison.entries.joinToString(", ") { it.jsonName }
             }
           },
+        settleDurationMs =
+          System.getProperty(SETTLE_DURATION_MS_PROPERTY)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { value ->
+              requireNotNull(value.toLongOrNull()) {
+                "-D$SETTLE_DURATION_MS_PROPERTY='$value' is not a number of milliseconds"
+              }
+            },
       )
   }
 }

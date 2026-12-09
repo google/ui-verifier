@@ -44,12 +44,11 @@ import com.google.uiverification.capture.view.ViewCaptureAdapter
  * **Fields.** A field is selected by what the user can do with it, read from public contracts on
  * both toolkits, never from its class:
  * - A View whose accessibility node offers [AccessibilityNodeInfo.ACTION_SET_TEXT], is focusable,
- *   and has an input type other than [InputType.TYPE_NULL]. A disabled `EditText` does not offer
- *   the action; `focusable=false`, a `null` key listener, and `TYPE_NULL` (the View idioms for a
- *   read-only field) still offer it, so the two other conditions exclude them.
+ * and has an input type other than [InputType.TYPE_NULL]. A disabled `EditText` does not offer the
+ * action; `focusable=false`, a `null` key listener, and `TYPE_NULL` (the View idioms for a
+ * read-only field) still offer it, so the two other conditions exclude them.
  * - A Compose node whose own semantics hold [SemanticsActions.SetText] and
- *   [SemanticsActions.RequestFocus]. Compose leaves `SetText` out for disabled and read-only
- *   fields.
+ * [SemanticsActions.RequestFocus]. Compose leaves `SetText` out for disabled and read-only fields.
  *
  * Only fields among the visible nodes of the capture are probed, in every window of the screen (a
  * field inside a dialog as well as one of the activity).
@@ -89,11 +88,11 @@ object TextProbe {
    * @param adapters as in [ScreenCapture.capture].
    * @param imageCandidates as in [ScreenCapture.capture].
    * @param excluded the View classes not to verify, as in [ScreenCapture.capture], for both states:
-   *   by default [Exclusions.DEFAULT_CLASSES] (`WebView`, `MapView`, `SurfaceView`, `TextureView`,
-   *   `PreviewView`, `AdView`, `BaseAdView`, and their subclasses). Pass the same list for both
-   *   screens; see [Exclusions].
+   * by default [Exclusions.DEFAULT_CLASSES] (`WebView`, `MapView`, `SurfaceView`, `TextureView`,
+   * `PreviewView`, `AdView`, `BaseAdView`, and their subclasses). Pass the same list for both
+   * screens; see [Exclusions].
    * @param migratedRoots the migrated roots of the screen for the migration gate, as in
-   *   [ScreenCapture.capture], looked up again before each capture, so that both states are gated.
+   * [ScreenCapture.capture], looked up again before each capture, so that both states are gated.
    * @param strict ignore every declared exclusion in both states, as in [ScreenCapture.capture].
    * @param extras as in [ScreenCapture.capture].
    * @param settle brings the screen to its latest drawn state and returns whether it did.
@@ -122,6 +121,12 @@ object TextProbe {
     val settledA = settle()
     val stateA = capture()
     val fields = fields(root, excluded, strict)
+    if (fields.isEmpty() && extras.settleDurationMs != null) {
+      val unverified = if (!settledA) "the screen did not settle before the probe" else null
+      return stateA.copy(
+        probed = ProbedState(stateA.state, emptyList(), unverified, restored = settledA)
+      )
+    }
     val originals = fields.map { it.originalText() }
     val probes =
       fields.indices.map { index ->
@@ -148,7 +153,22 @@ object TextProbe {
           setResults[index] && (active == null || active.textLength() == probes[index].length)
         ProbedField(field.id, probes[index], accepted)
       }
-    val stateB = capture()
+    val stateBExtras =
+      if (stateA.comparison == null && extras.comparison != null) {
+        extras.copy(comparison = null)
+      } else {
+        extras
+      }
+    val stateB =
+      ScreenCapture.capture(
+        root,
+        adapters,
+        imageCandidates,
+        excluded,
+        migratedRoots(),
+        strict,
+        stateBExtras,
+      )
 
     var restorable = true
     for ((index, field) in fields.withIndex()) {
@@ -173,7 +193,26 @@ object TextProbe {
       }
       if (needsSecondSettle) settledRestore = settle()
     }
-    val restored = settledRestore && capture() == stateA
+    val restored =
+      if (extras.settleDurationMs != null) {
+        if (!settledRestore) {
+          false
+        } else {
+          val afterRestore = fields(root, excluded, strict)
+          fields.indices.all { index ->
+            val original = originals[index] ?: return@all false
+            val field = fields[index]
+            val current =
+              afterRestore.find { it.sameNode(field) }
+                ?: afterRestore.find { candidate ->
+                  candidate.id == field.id && fields.none { it.sameNode(candidate) }
+                }
+            current != null && current.originalText()?.toString() == original.toString()
+          }
+        }
+      } else {
+        settledRestore && capture() == stateA
+      }
 
     val unverified =
       when {
