@@ -288,7 +288,9 @@ class MotionEndToEndTest {
         "loop",
         listOf(SHOW),
         extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE),
-      ) { continuousAnimatableLoop(it, useDrawBehind = false, frozen = false) }
+      ) {
+        continuousAnimatableLoop(it, useDrawBehind = false, frozen = false)
+      }
     assertThat(unsettled.steps.single().unverifiedReason).isEqualTo(TraceRunner.STEP_DID_NOT_SETTLE)
 
     val fixedClock =
@@ -535,7 +537,8 @@ class MotionEndToEndTest {
       .filterIsInstance<TextAspect>()
       .firstOrNull { it.text == text }
       ?.bounds
-      ?.left?.roundToInt()
+      ?.left
+      ?.roundToInt()
 
   /** "Show" slides "PANEL" in from [fraction] of its width, fading it in, over 300 ms. */
   private fun slidingPanel(activity: ComponentActivity, fraction: Float): TraceScenario =
@@ -550,7 +553,9 @@ class MotionEndToEndTest {
               slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { width ->
                 (width * fraction).roundToInt()
               } + fadeIn(tween(DURATION_MS, easing = LinearEasing)),
-          ) { Text(PANEL) }
+          ) {
+            Text(PANEL)
+          }
         }
       }
     )
@@ -571,7 +576,9 @@ class MotionEndToEndTest {
           AnimatedVisibility(
             visible = shown,
             enter = fadeIn(tween(DURATION_MS, easing = LinearEasing)),
-          ) { Text(PANEL) }
+          ) {
+            Text(PANEL)
+          }
         }
       }
     )
@@ -586,7 +593,9 @@ class MotionEndToEndTest {
           AnimatedVisibility(
             visibleState = state,
             enter = slideInHorizontally(tween(DURATION_MS, easing = LinearEasing)) { it },
-          ) { Text("ENTERING") }
+          ) {
+            Text("ENTERING")
+          }
         }
       }
     )
@@ -689,7 +698,9 @@ class MotionEndToEndTest {
               slideInHorizontally(tween(step1DurationMs, easing = LinearEasing)) {
                 (it * SLIDE_FRACTION).roundToInt()
               },
-          ) { Text("FIRST") }
+          ) {
+            Text("FIRST")
+          }
           Text(SHOW_TEXT, Modifier.clickable { step2 = true })
           if (step2) {
             val transition = rememberInfiniteTransition(label = "pulse")

@@ -1099,10 +1099,7 @@ class DiffTest {
       ScreenState(
         aspects.toList(),
         gate =
-          GateFacts(
-            listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())),
-            windows
-          ),
+          GateFacts(listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())), windows),
       )
     )
 
@@ -1137,12 +1134,10 @@ class DiffTest {
   /** Each finding of state A as its verdict and the dimensions of its checks that decide it. */
   private fun summary(report: DiffReport) = summary(report.findings)
 
-  private fun summary(findings: List<Finding>) =
-    findings.map { finding ->
-      val deciding =
-        finding.checks.filter { it.verdict == finding.verdict && it.verdict != MATCHED }
-      "${finding.verdict} ${deciding.joinToString(", ") { it.dimension }}"
-    }
+  private fun summary(findings: List<Finding>) = findings.map { finding ->
+    val deciding = finding.checks.filter { it.verdict == finding.verdict && it.verdict != MATCHED }
+    "${finding.verdict} ${deciding.joinToString(", ") { it.dimension }}"
+  }
 
   /** A text at [top]. */
   private fun text(content: String, top: Float) =

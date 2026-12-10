@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
  * Frame `index` of a step on both sides, and their screen diff.
  *
  * @property report the diff of the two frames, or `null` when the frame is on one side only: one
- * side's screen stopped moving earlier, so its animation got shorter or longer.
+ *   side's screen stopped moving earlier, so its animation got shorter or longer.
  */
 class FrameComparison(
   val index: Int,

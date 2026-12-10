@@ -611,7 +611,7 @@ open class ImageEndToEndTest {
     Box(
       Modifier.size(24.dp).drawBehind {
         with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
-      },
+      }
     )
   }
 
