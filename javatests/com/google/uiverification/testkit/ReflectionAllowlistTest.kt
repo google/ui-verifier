@@ -81,8 +81,7 @@ class ReflectionAllowlistTest {
       if (name.startsWith(selfPrefix)) continue
       val poolText = String(bytes, StandardCharsets.ISO_8859_1)
 
-      val reflectionAllowed =
-        name.startsWith(touchModePrefix) || name.startsWith(seamLintPrefix)
+      val reflectionAllowed = name.startsWith(touchModePrefix) || name.startsWith(seamLintPrefix)
       if (!reflectionAllowed) {
         for (token in reflectionTokens) {
           if (token in poolText) {

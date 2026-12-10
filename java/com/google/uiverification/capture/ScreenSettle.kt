@@ -61,14 +61,14 @@ object ScreenSettle {
    * and changes nothing but what is pending.
    *
    * @param idle waits until the main looper is idle, for example
-   * `shadowOf(Looper.getMainLooper()).idle()` under Robolectric. It must also run the clock that
-   * drives the screen's animations: under a `ComposeTestRule`, Compose animations run on the rule's
-   * clock, so pass the rule's `waitForIdle` (see docs/capture_timing.md). A Compose `Popup` needs
-   * the rule's clock too: it watches its anchor on every frame with an animation that never ends,
-   * which Robolectric's unbounded `idle()` never returns from. Without a rule, use [settleBounded],
-   * which cannot hang on an endless animation.
+   *   `shadowOf(Looper.getMainLooper()).idle()` under Robolectric. It must also run the clock that
+   *   drives the screen's animations: under a `ComposeTestRule`, Compose animations run on the
+   *   rule's clock, so pass the rule's `waitForIdle` (see docs/capture_timing.md). A Compose
+   *   `Popup` needs the rule's clock too: it watches its anchor on every frame with an animation
+   *   that never ends, which Robolectric's unbounded `idle()` never returns from. Without a rule,
+   *   use [settleBounded], which cannot hang on an endless animation.
    * @return `false` if the screen still had pending work after [maxPasses] passes, for example a
-   * View that asks for a draw whenever it is drawn; a capture of it is not reliable.
+   *   View that asks for a draw whenever it is drawn; a capture of it is not reliable.
    */
   fun settle(root: View, idle: () -> Unit, maxPasses: Int = MAX_PASSES): Boolean =
     settlePasses(root, idle, maxPasses, stillPending = { false })
@@ -121,7 +121,7 @@ object ScreenSettle {
    * @param advanceFrame advances the clock by one frame and runs what becomes due.
    * @param framePending whether a frame is requested and has not run yet.
    * @return `true` if, after a pass, every window is settled and no frame is requested; `false` if
-   * that is not so after [maxPasses] passes.
+   *   that is not so after [maxPasses] passes.
    */
   fun settleBounded(
     root: View,
@@ -193,7 +193,7 @@ object ScreenSettle {
    * by an equal duration captures both screens at the same animation instant.
    *
    * @return `true` if layout converged at the target timestamp without the clock moving during the
-   * final flush.
+   *   final flush.
    */
   fun settleForDuration(
     root: View,
@@ -248,9 +248,8 @@ object ScreenSettle {
       if (unchanged()) return true
       var settled = true
       for (window in ScreenWindows.of(root)) {
-        if (window.root.isLayoutRequested ||
-            window.root.isDirty ||
-            recompositionPending(window.root)
+        if (
+          window.root.isLayoutRequested || window.root.isDirty || recompositionPending(window.root)
         ) {
           settled = false
           break
@@ -314,9 +313,9 @@ object ScreenSettle {
    * pass `shadowOf(Looper.getMainLooper()).idleFor(Duration.ZERO)` as [idleAtCurrentTime].
    *
    * @param idleAtCurrentTime drains tasks already due at the current [SystemClock.uptimeMillis]
-   * without advancing the clock.
+   *   without advancing the clock.
    * @return `true` if no window has [View.isLayoutRequested] after settling and
-   * [SystemClock.uptimeMillis] did not change; `false` otherwise.
+   *   [SystemClock.uptimeMillis] did not change; `false` otherwise.
    */
   fun settleHeld(root: View, idleAtCurrentTime: () -> Unit): Boolean {
     val startTime = SystemClock.uptimeMillis()
@@ -333,9 +332,8 @@ object ScreenSettle {
       if (SystemClock.uptimeMillis() != startTime) return false
       var clean = true
       for (window in ScreenWindows.of(root)) {
-        if (window.root.isLayoutRequested ||
-            window.root.isDirty ||
-            recompositionPending(window.root)
+        if (
+          window.root.isLayoutRequested || window.root.isDirty || recompositionPending(window.root)
         ) {
           clean = false
           break

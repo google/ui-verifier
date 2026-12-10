@@ -230,10 +230,10 @@ class VerifierCapture(private val rule: ComposeTestRule) {
    * (one subdirectory per profile), and returns them.
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
-   * must not count); the diff then needs strict captures of both apps.
+   *   must not count); the diff then needs strict captures of both apps.
    * @param profiles the display profiles to capture; by default (`null`)
-   * [VerifierCaptureTest.defaultProfiles] with the profiles of [seam], read after the configuration
-   * file is installed, so that its `ui_verification.profiles` counts.
+   *   [VerifierCaptureTest.defaultProfiles] with the profiles of [seam], read after the
+   *   configuration file is installed, so that its `ui_verification.profiles` counts.
    * @param shard the trace shard to capture; by default [VerifierCaptureTest.defaultShard].
    */
   fun capture(
@@ -1498,10 +1498,9 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         var grew = true
         while (grew) {
           val tokens = owned.mapNotNull { it.windowToken }.toSet()
-          val anchored =
-            roots.filter {
-              it !in owned && (it.layoutParams as? WindowManager.LayoutParams)?.token in tokens
-            }
+          val anchored = roots.filter {
+            it !in owned && (it.layoutParams as? WindowManager.LayoutParams)?.token in tokens
+          }
           grew = owned.addAll(anchored)
         }
         for (root in owned) {
@@ -2200,14 +2199,12 @@ abstract class VerifierCaptureTest {
                 requireNotNull(value.trim().toLongOrNull()) {
                   "-D$FRAMES_INTERVAL_PROPERTY='$value' is not a number of milliseconds"
                 }
-              }
-                ?: FrameSampling.DEFAULT_INTERVAL_MS,
+              } ?: FrameSampling.DEFAULT_INTERVAL_MS,
               System.getProperty(FRAMES_MAX_PROPERTY)?.let { value ->
                 requireNotNull(value.trim().toIntOrNull()) {
                   "-D$FRAMES_MAX_PROPERTY='$value' is not a number of frames"
                 }
-              }
-                ?: FrameSampling.DEFAULT_MAX,
+              } ?: FrameSampling.DEFAULT_MAX,
               infiniteAnimations = System.getProperty(FRAMES_INFINITE_PROPERTY) != "false",
               stepPeriodMs =
                 System.getProperty(FRAMES_STEP_PERIOD_MS_PROPERTY)

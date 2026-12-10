@@ -30,13 +30,13 @@ import kotlin.math.floor
  * An image has five dimensions, all observed on both sides, so none is ever unverified, and a sixth
  * that is left out when it cannot be read:
  * - **fingerprint**: matched when no channel of any cell differs by more than
- * [FINGERPRINT_TOLERANCE_LEVELS] level ([ImageFingerprint]), or when the two differ only as the
- * anti-aliasing of edges can for an image of that size ([coverageLevels]);
+ *   [FINGERPRINT_TOLERANCE_LEVELS] level ([ImageFingerprint]), or when the two differ only as the
+ *   anti-aliasing of edges can for an image of that size ([coverageLevels]);
  * - **left**, **top**, **right**, **bottom**: the edges of the ink box, each matched within the
- * position tolerance ([Tolerances.position]) for the legacy box's width or height, as text edges
- * are. Size is decided by the edges;
+ *   position tolerance ([Tolerances.position]) for the legacy box's width or height, as text edges
+ *   are. Size is decided by the edges;
  * - **opacity**: the opacity of the node that draws each image ([ImageAspect.opacity]), a style
- * check compared as a text's, only between two images whose opacities capture read.
+ *   check compared as a text's, only between two images whose opacities capture read.
  *
  * Images are paired by [similar] fingerprints and then by overlap ([AspectMatcher.matchSimilar]),
  * so a different image at the same place is one finding unmatched on its fingerprint.
@@ -110,8 +110,8 @@ object ImageDiff {
    * screen draws the image as (docs/diff.md, "Drawables").
    *
    * @param edgeCategory the [Category] of the `left`, `top`, `right`, and `bottom` checks:
-   * [Category.STYLE] for images (default), or [Category.COMPONENT] for drawables compared in a
-   * Compose-to-Compose comparison so that an inset or shifted background decides the verdict.
+   *   [Category.STYLE] for images (default), or [Category.COMPONENT] for drawables compared in a
+   *   Compose-to-Compose comparison so that an inset or shifted background decides the verdict.
    */
   fun compare(
     legacy: InkAspect,

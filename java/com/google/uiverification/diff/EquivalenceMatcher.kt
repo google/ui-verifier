@@ -55,10 +55,10 @@ object EquivalenceMatcher {
    * equivalence across all captured profiles and traces.
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
-   * must not count), in the checks and in the gate; the captures must have been taken in strict
-   * mode too, or nothing is compared ([Diff.diff]).
+   *   must not count), in the checks and in the gate; the captures must have been taken in strict
+   *   mode too, or nothing is compared ([Diff.diff]).
    * @param gateWindows whether the other windows of each candidate state decide the gate (
-   * [MigrationGate.check]).
+   *   [MigrationGate.check]).
    */
   fun match(
     referenceDir: File,
@@ -131,7 +131,7 @@ object EquivalenceMatcher {
           CAPTURES,
           Verdict.UNVERIFIED,
           "${reference.size} profiles",
-          "${candidate.size} profiles"
+          "${candidate.size} profiles",
         )
     }
     for ((profile, l) in reference) {
