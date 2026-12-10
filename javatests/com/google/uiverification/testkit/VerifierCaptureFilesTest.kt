@@ -210,15 +210,14 @@ class VerifierCaptureFilesTest {
     val stepBytes = File(profileDir, stepScreenshot).readBytes()
     assertThat(initialBytes.contentEquals(stepBytes)).isFalse()
     // Apart from the paths, the capture is the one taken without screenshots.
-    val withoutPaths =
-      shots.mapValues { (_, captures) ->
-        captures.copy(
-          traces =
-            captures.traces.map { t ->
-              t.copy(initialScreenshot = null, steps = t.steps.map { it.copy(screenshot = null) })
-            }
-        )
-      }
+    val withoutPaths = shots.mapValues { (_, captures) ->
+      captures.copy(
+        traces =
+          captures.traces.map { t ->
+            t.copy(initialScreenshot = null, steps = t.steps.map { it.copy(screenshot = null) })
+          }
+      )
+    }
     assertThat(withoutPaths).isEqualTo(plain)
     assertThat(File(File(plainDir, COMPACT.name), "screenshots").exists()).isFalse()
   }

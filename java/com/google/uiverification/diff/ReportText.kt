@@ -134,7 +134,8 @@ object ReportText {
   /** Whether [category] decides the developer verdict of the reports being hidden. */
   private fun decides(category: Category): Boolean =
     when (category) {
-      Category.BEHAVIOR, Category.COMPONENT -> true
+      Category.BEHAVIOR,
+      Category.COMPONENT -> true
       Category.ACCESSIBILITY -> hiding.get()?.accessibility == DiffConfig.Mode.STRICT
       Category.TEST_SELECTOR -> hiding.get()?.testSelectors == DiffConfig.Mode.STRICT
       else -> false
@@ -244,8 +245,9 @@ object ReportText {
             report.probedAccessibility +
             report.selectors)
           .filter { !ungraded(it) }
-      fun count(verdict: Verdict): Int =
-        graded.count { f -> Category.entries.any { decides(it) && f.verdict(it) == verdict } }
+      fun count(verdict: Verdict): Int = graded.count { f ->
+        Category.entries.any { decides(it) && f.verdict(it) == verdict }
+      }
       append(" (${Verdict.UNMATCHED} ${count(Verdict.UNMATCHED)}, ")
       append("${Verdict.UNVERIFIED} ${count(Verdict.UNVERIFIED)})")
     } else {
@@ -893,18 +895,19 @@ object ReportText {
    * full report, for a reader whose view of the output is short, such as a coding agent whose tool
    * output is cut at a few thousand characters:
    * - a header line, then the developer verdict line `developer verdict: ...` with the behavior,
-   * component, migration gate, and overall verdicts (it does not start with `diff:`, so tools that
-   * read the last `diff:` line of the output still read the line at the end of the full report);
+   *   component, migration gate, and overall verdicts (it does not start with `diff:`, so tools
+   *   that read the last `diff:` line of the output still read the line at the end of the full
+   *   report);
    * - the behavior findings, then the component findings (including strict-mode accessibility and
-   * test-selector checks), then the migration gate failures, each [Verdict.UNMATCHED] before
-   * [Verdict.UNVERIFIED], every distinct line once: a finding that repeats under several profiles,
-   * traces, and steps is one line, followed by the profiles and the places (screen, trace initial
-   * screen, trace step) where it occurs. A finding is described by its deciding non-style checks
-   * (behavior, component, and, in strict mode, accessibility and test selectors). Lines are added
-   * while they fit in [limit] characters; then one line counts the lines left out and names where
-   * to read them, [reportFile] or else the full report below;
+   *   test-selector checks), then the migration gate failures, each [Verdict.UNMATCHED] before
+   *   [Verdict.UNVERIFIED], every distinct line once: a finding that repeats under several
+   *   profiles, traces, and steps is one line, followed by the profiles and the places (screen,
+   *   trace initial screen, trace step) where it occurs. A finding is described by its deciding
+   *   non-style checks (behavior, component, and, in strict mode, accessibility and test
+   *   selectors). Lines are added while they fit in [limit] characters; then one line counts the
+   *   lines left out and names where to read them, [reportFile] or else the full report below;
    * - one line that counts the style findings (findings whose behavior and component checks all
-   * matched), which do not decide the verdict;
+   *   matched), which do not decide the verdict;
    * - an end line.
    *
    * Report-only findings and held captures, which decide nothing, are left out.
@@ -1292,8 +1295,9 @@ object ReportText {
         val afterUnrun = trace.steps.filter { it.afterUnrunStep != null }
         val unrunAt = afterUnrun.firstOrNull()?.afterUnrunStep
         if (unrunAt != null) {
-          val unmatched =
-            afterUnrun.count { Verdict.developer(it::comparedVerdict) == Verdict.UNMATCHED }
+          val unmatched = afterUnrun.count {
+            Verdict.developer(it::comparedVerdict) == Verdict.UNMATCHED
+          }
           val text =
             "${plural(afterUnrun.size, "later step")} report-only after step $unrunAt$UNRUN, " +
               "$unmatched of them UNMATCHED"

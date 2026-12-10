@@ -121,7 +121,7 @@ import java.util.IdentityHashMap
  * match (docs/diff.md, "Probed state"):
  * - A capture without a probed state may have fields whose behavior was not observed.
  * - A probed state with [ProbedState.unverified] set did not settle or had a field reject its
- * probe.
+ *   probe.
  *
  * The numbers of probed fields are compared as a screen check: a field that one screen probes and
  * the other does not is a field the user can type into on one screen only, and is
@@ -235,12 +235,13 @@ object Diff {
    * Compares [legacy] with [migrated].
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
-   * must not count): no region is honored or has its frame compared, each is listed as ignored, and
-   * both captures must have been taken in strict mode, or [STRICT_MODE] is [Verdict.UNVERIFIED] and
-   * nothing is compared. Two strict captures are compared in strict mode whatever this says.
+   *   must not count): no region is honored or has its frame compared, each is listed as ignored,
+   *   and both captures must have been taken in strict mode, or [STRICT_MODE] is
+   *   [Verdict.UNVERIFIED] and nothing is compared. Two strict captures are compared in strict mode
+   *   whatever this says.
    * @param migrationLeft the screens show no migrated root, although the trace they belong to
-   * opened on screens that did (a step that navigated away): nothing on them belongs to the
-   * migration, and unverified findings are report-only ([MigrationScope]).
+   *   opened on screens that did (a step that navigated away): nothing on them belongs to the
+   *   migration, and unverified findings are report-only ([MigrationScope]).
    */
   fun diff(
     legacy: CaptureResult,
@@ -285,7 +286,8 @@ object Diff {
     // The test selector diff also reads the stops that the accessibility diff pairs by name, so
     // the stops are compared when either check is on.
     val a11y =
-      if (config.accessibility != DiffConfig.Mode.OFF || config.testSelectors != DiffConfig.Mode.OFF
+      if (
+        config.accessibility != DiffConfig.Mode.OFF || config.testSelectors != DiffConfig.Mode.OFF
       ) {
         AccessibilityDiff.compare(
           legacy.state,
@@ -739,11 +741,13 @@ object Diff {
    * Pairs and compares the images ([ImageDiff]), in four steps:
    * 1. images with images ([AspectMatcher.matchSimilar]);
    * 2. the images left over with the drawables of the other screen, first those that [ImageDiff]
+   *
    * ```
    *    matches in every dimension and then those that overlap, so that an image drawn as a
    *    background or a `Canvas` on the other screen is compared rather than missing;
    * ```
    * 3. an image whose pixels are unobservable ([UnverifiedAspect.unobservable]) is paired first
+   *
    * ```
    *    with the unobservable image of the other screen that overlaps it most (the same image, whose
    *    pixels neither capture could separate: [pairUnobservableImages]), and else with the image
@@ -751,9 +755,11 @@ object Diff {
    *    other screen that overlaps it most ([pairUnobservable]);
    * ```
    * 4. an image still unpaired is unverified where it overlaps a node that the other screen could
+   *
    * ```
    *    not observe, as a text is, and otherwise missing or unexpected.
    * ```
+   *
    * The drawables still unpaired make no finding and are added to [unpairedDrawables].
    */
   private fun compareImages(
@@ -1199,5 +1205,7 @@ object Diff {
 
   /** Whether [bounds] share an area larger than zero with the bounds of any of [unverified]. */
   private fun overlapsAny(bounds: PxRect, unverified: List<UnverifiedAspect>): Boolean =
-    unverified.any { bounds overlaps it.bounds }
+    unverified.any {
+      bounds overlaps it.bounds
+    }
 }

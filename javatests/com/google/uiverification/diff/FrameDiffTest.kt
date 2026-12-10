@@ -100,9 +100,7 @@ class FrameDiffTest {
     val migrationStep =
       FrameDiff.diff(
           listOf(traceWithFrames(smooth.mapIndexed { i, x -> frame(i * 48L, text("Thumb", x)) })),
-          listOf(
-            traceWithFrames(onePxBack.mapIndexed { i, x -> frame(i * 48L, text("Thumb", x)) })
-          ),
+          listOf(traceWithFrames(onePxBack.mapIndexed { i, x -> frame(i * 48L, text("Thumb", x)) })),
         )
         .single()
     assertThat(FrameDiff.invariantFaults(migrationStep)).isEmpty()
@@ -199,7 +197,7 @@ class FrameDiffTest {
           color = Argb(0xFF000000.toInt()),
           fontSize = 28f,
           fontWeight = 400,
-          italic = false
+          italic = false,
         ),
     )
 
