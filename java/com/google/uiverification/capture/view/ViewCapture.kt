@@ -122,6 +122,7 @@ object ViewCapture {
     node: ViewNode,
     adapters: List<ViewCaptureAdapter>,
     candidates: ImageCandidates? = null,
+    composeToCompose: Boolean = false,
   ): List<Aspect> {
     val aspects = mutableListOf<Aspect>()
     val text = ViewTextCapture.capture(node)
@@ -133,7 +134,7 @@ object ViewCapture {
     for (adapter in adapters) {
       aspects.addAll(adapter.capture(node))
     }
-    aspects.addAll(ViewImageCapture.capture(node, adapters, candidates))
+    aspects.addAll(ViewImageCapture.capture(node, adapters, candidates, composeToCompose))
     return aspects
   }
 }

@@ -45,6 +45,7 @@ import com.google.uiverification.capture.ImageCandidates
 import com.google.uiverification.capture.ImageInk
 import com.google.uiverification.capture.PxAxisTransform
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -148,6 +149,7 @@ object ViewImageCapture {
     node: ViewNode,
     adapters: List<ViewCaptureAdapter> = emptyList(),
     candidates: ImageCandidates? = null,
+    composeToCompose: Boolean = false,
   ): List<Aspect> {
     val view = node.view
     if (view.width <= 0 || view.height <= 0) return emptyList()
@@ -178,10 +180,23 @@ object ViewImageCapture {
         }
         is OutlineClip.Mask -> outlineClip.coverage
       }
+    val perimeterBandPx =
+      if (composeToCompose) ceil(view.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+      else 0
     val aspects = ArrayList<Aspect>()
     if (images.isNotEmpty() || drawables.isNotEmpty()) {
       aspects +=
-        observeAll(node, images, drawables, toWindow, provenance, clip, adapters, candidates)
+        observeAll(
+          node,
+          images,
+          drawables,
+          toWindow,
+          provenance,
+          clip,
+          adapters,
+          candidates,
+          perimeterBandPx,
+        )
     }
     if (background != null) {
       val pixels = drawAlone(view, background)
@@ -196,8 +211,10 @@ object ViewImageCapture {
             node.visibleBounds,
             node.id,
             provenance,
-            ::DrawableAspect,
-          )
+            perimeterBandPx,
+          ) { id, bounds, from, fingerprint, perimeter ->
+            DrawableAspect(id, bounds, from, fingerprint, perimeterFingerprint = perimeter)
+          }
         if (aspect != null) aspects += aspect
       }
     }
@@ -218,6 +235,7 @@ object ViewImageCapture {
     clip: IntArray?,
     adapters: List<ViewCaptureAdapter>,
     candidates: ImageCandidates?,
+    perimeterBandPx: Int = 0,
   ): List<Aspect> {
     val view = node.view
     val before = render(view)
@@ -262,12 +280,15 @@ object ViewImageCapture {
           node.visibleBounds,
           node.id,
           provenance,
+          if (isImage) 0 else perimeterBandPx,
           if (isImage) {
-            { id, bounds, from, fingerprint ->
+            { id, bounds, from, fingerprint, _ ->
               ImageAspect(id, bounds, from, fingerprint, opacity = node.opacity)
             }
           } else {
-            { id, bounds, from, fingerprint -> DrawableAspect(id, bounds, from, fingerprint) }
+            { id, bounds, from, fingerprint, perimeter ->
+              DrawableAspect(id, bounds, from, fingerprint, perimeterFingerprint = perimeter)
+            }
           },
         )
       when {

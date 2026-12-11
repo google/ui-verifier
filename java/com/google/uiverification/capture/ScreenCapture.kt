@@ -193,7 +193,13 @@ object ScreenCapture {
         }
         when (node) {
           is Node.OfView -> {
-            val viewAspects = ViewCapture.aspects(node.viewNode, adapters, candidates)
+            val viewAspects =
+              ViewCapture.aspects(
+                node.viewNode,
+                adapters,
+                candidates,
+                composeToCompose = extras.comparison == Comparison.COMPOSE_TO_COMPOSE,
+              )
             var emitted = false
             for (aspect in viewAspects) {
               // A drawable never makes a finding, so one that cannot be trusted is left out, as
