@@ -20,6 +20,7 @@ import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
 import com.google.uiverification.aspect.InkAspect
 import com.google.uiverification.aspect.NodeId
+import com.google.uiverification.aspect.PerimeterFingerprint
 import com.google.uiverification.aspect.PxRect
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -55,6 +56,30 @@ object ImageInk {
     nodeId: NodeId,
     provenance: String,
     make: (NodeId, PxRect, String, ImageFingerprint) -> InkAspect = ::ImageAspect,
+  ): InkAspect? =
+    aspect(pixels, width, height, toWindow, visible, nodeId, provenance, perimeterBandPx = 0) {
+      id,
+      bounds,
+      from,
+      fingerprint,
+      _ ->
+      make(id, bounds, from, fingerprint)
+    }
+
+  /**
+   * Like [aspect], and also computes a [PerimeterFingerprint] of the cropped ink box when
+   * [perimeterBandPx] is positive (used for Compose-to-Compose drawable comparisons).
+   */
+  fun aspect(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    toWindow: PxScaleTranslate,
+    visible: PxRect,
+    nodeId: NodeId,
+    provenance: String,
+    perimeterBandPx: Int,
+    make: (NodeId, PxRect, String, ImageFingerprint, PerimeterFingerprint?) -> InkAspect,
   ): InkAspect? {
     require(pixels.size == width * height) {
       "Expected ${width}x$height pixels, got ${pixels.size}"
@@ -92,7 +117,16 @@ object ImageInk {
         minOf(toWindow.mapX(right.toFloat()), visible.right),
         minOf(toWindow.mapY(bottom.toFloat()), visible.bottom),
       )
-    return make(nodeId, bounds, provenance, ImageFingerprint.of(ink, inkWidth, inkHeight))
+    val perimeter =
+      if (perimeterBandPx > 0) PerimeterFingerprint.of(ink, inkWidth, inkHeight, perimeterBandPx)
+      else null
+    return make(
+      nodeId,
+      bounds,
+      provenance,
+      ImageFingerprint.of(ink, inkWidth, inkHeight),
+      perimeter,
+    )
   }
 
   /**
@@ -111,6 +145,30 @@ object ImageInk {
     provenance: String,
     make: (NodeId, PxRect, String, ImageFingerprint) -> InkAspect = ::ImageAspect,
   ): InkAspect? =
+    aspect(pixels, width, height, toWindow, visible, nodeId, provenance, perimeterBandPx = 0) {
+      id,
+      bounds,
+      from,
+      fingerprint,
+      _ ->
+      make(id, bounds, from, fingerprint)
+    }
+
+  /**
+   * Like [aspect] with [PxAxisTransform], and also computes a [PerimeterFingerprint] of the
+   * oriented ink box when [perimeterBandPx] is positive.
+   */
+  fun aspect(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    toWindow: PxAxisTransform,
+    visible: PxRect,
+    nodeId: NodeId,
+    provenance: String,
+    perimeterBandPx: Int,
+    make: (NodeId, PxRect, String, ImageFingerprint, PerimeterFingerprint?) -> InkAspect,
+  ): InkAspect? =
     aspect(
       toWindow.orient(pixels, width, height),
       toWindow.orientedWidth(width, height),
@@ -119,6 +177,7 @@ object ImageInk {
       visible,
       nodeId,
       provenance,
+      perimeterBandPx,
       make,
     )
 }

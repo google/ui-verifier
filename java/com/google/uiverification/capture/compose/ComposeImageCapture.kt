@@ -35,10 +35,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.toSize
 import com.google.uiverification.aspect.Aspect
+import com.google.uiverification.aspect.DrawableAlternative
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
 import com.google.uiverification.aspect.NodeId
+import com.google.uiverification.aspect.PerimeterFingerprint
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.UnverifiedAspect
 import com.google.uiverification.capture.ClipMask
@@ -46,6 +48,7 @@ import com.google.uiverification.capture.ImageCandidates
 import com.google.uiverification.capture.ImageInk
 import com.google.uiverification.capture.PxAxisTransform
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -106,36 +109,192 @@ import kotlin.math.roundToInt
 object ComposeImageCapture {
 
   /**
+   * The aspects and same-coordinator OR-alternative drawable groups captured from one Compose node.
+   *
+   * [drawableAlternatives] reference indices into [aspects] (0-based within this node's aspects).
+   */
+  class NodeCapture(
+    val aspects: List<Aspect>,
+    val drawableAlternatives: List<DrawableAlternative> = emptyList(),
+  )
+
+  /**
    * Returns the images of [node], one aspect per image node, each with the source that the first of
    * [adapters] that knows names, and its drawables, one [DrawableAspect] per other draw node that
    * draws something.
    */
-  @OptIn(ComposeInternalsWorkaround::class) // drawNodes; checked by ComposeImageCaptureTest.
   fun capture(
     node: ComposeNode,
     adapters: List<ComposeCaptureAdapter> = emptyList(),
     candidates: ImageCandidates? = null,
     recomputeLayerBlocks: Boolean = false,
     reportDrawableUnverified: Boolean = false,
-  ): List<Aspect> {
-    if (paintsTextFieldText(node)) return emptyList()
+  ): List<Aspect> =
+    captureWithAlternatives(
+        node,
+        adapters,
+        candidates,
+        recomputeLayerBlocks = recomputeLayerBlocks,
+        reportDrawableUnverified = reportDrawableUnverified,
+        composeToCompose = false,
+      )
+      .aspects
+
+  /**
+   * Like [capture], and when [composeToCompose] is `true`, computes a density-invariant
+   * `ceil(1.dp)` [PerimeterFingerprint] on every [DrawableAspect] and builds same-coordinator
+   * composited [DrawableAlternative]s for runs of >= 2 overlapping non-measuring draw nodes.
+   */
+  @OptIn(ComposeInternalsWorkaround::class) // drawNodes; checked by ComposeImageCaptureTest.
+  fun captureWithAlternatives(
+    node: ComposeNode,
+    adapters: List<ComposeCaptureAdapter> = emptyList(),
+    candidates: ImageCandidates? = null,
+    recomputeLayerBlocks: Boolean = false,
+    reportDrawableUnverified: Boolean = false,
+    composeToCompose: Boolean = false,
+  ): NodeCapture {
+    if (paintsTextFieldText(node)) return NodeCapture(emptyList())
     val hasText = hasText(node)
+    val perimeterBandPx =
+      if (composeToCompose) ceil(node.layoutInfo.density.density).toInt().coerceAtLeast(1) else 0
     val aspects = ArrayList<Aspect>()
-    for (drawNode in LayoutNodeBridge.drawNodes(node.layoutInfo)) {
-      val aspect =
-        when {
-          !drawNode.measures ->
-            drawable(node, drawNode, recomputeLayerBlocks, reportDrawableUnverified)
-          !hasText -> image(node, drawNode, recomputeLayerBlocks)
-          else -> null
+    val alternatives = ArrayList<DrawableAlternative>()
+    var openCoords: LayoutCoordinates? = null
+    val openEntries = ArrayList<DrawableEntry>()
+    var openHasUnverified = false
+
+    fun flushRun() {
+      if (composeToCompose && !openHasUnverified && openEntries.size >= 2) {
+        compositeAlternative(node, openEntries, recomputeLayerBlocks, perimeterBandPx)?.let {
+          alternatives += it
         }
-      when {
-        aspect is ImageAspect && (adapters.isNotEmpty() || candidates != null) ->
-          aspects += aspect.copy(source = source(node, drawNode, aspect, adapters, candidates))
-        aspect != null -> aspects += aspect
+      }
+      openCoords = null
+      openEntries.clear()
+      openHasUnverified = false
+    }
+
+    for (drawNode in LayoutNodeBridge.drawNodes(node.layoutInfo)) {
+      if (!drawNode.measures) {
+        if (openCoords !== drawNode.coordinates) {
+          flushRun()
+          openCoords = drawNode.coordinates
+        }
+        val aspect =
+          drawable(
+            node,
+            drawNode,
+            recomputeLayerBlocks,
+            reportDrawableUnverified,
+            perimeterBandPx,
+          )
+        when (aspect) {
+          is DrawableAspect -> {
+            val index = aspects.size
+            aspects += aspect
+            openEntries += DrawableEntry(index, drawNode, aspect)
+          }
+          is UnverifiedAspect -> {
+            aspects += aspect
+            openHasUnverified = true
+          }
+          null -> {}
+          else -> aspects += aspect
+        }
+      } else {
+        flushRun()
+        val aspect = if (!hasText) image(node, drawNode, recomputeLayerBlocks) else null
+        when {
+          aspect is ImageAspect && (adapters.isNotEmpty() || candidates != null) ->
+            aspects += aspect.copy(source = source(node, drawNode, aspect, adapters, candidates))
+          aspect != null -> aspects += aspect
+        }
       }
     }
-    return aspects
+    flushRun()
+    return NodeCapture(aspects, alternatives)
+  }
+
+  private class DrawableEntry(
+    val aspectIndex: Int,
+    val drawNode: LayoutNodeBridge.DrawNode,
+    val aspect: DrawableAspect,
+  )
+
+  private fun compositeAlternative(
+    node: ComposeNode,
+    entries: List<DrawableEntry>,
+    recomputeLayerBlocks: Boolean,
+    perimeterBandPx: Int,
+  ): DrawableAlternative? {
+    var unionLeft = Float.POSITIVE_INFINITY
+    var unionTop = Float.POSITIVE_INFINITY
+    var unionRight = Float.NEGATIVE_INFINITY
+    var unionBottom = Float.NEGATIVE_INFINITY
+    for (entry in entries) {
+      val b = entry.aspect.bounds
+      unionLeft = minOf(unionLeft, b.left)
+      unionTop = minOf(unionTop, b.top)
+      unionRight = maxOf(unionRight, b.right)
+      unionBottom = maxOf(unionBottom, b.bottom)
+    }
+    val unionBounds = PxRect(unionLeft, unionTop, unionRight, unionBottom)
+    for (entry in entries) {
+      if (iou(entry.aspect.bounds, unionBounds) < COMPOSITE_MIN_IOU) return null
+    }
+    val first = entries[0].drawNode
+    val coordinates = first.coordinates
+    val width = coordinates.size.width
+    val height = coordinates.size.height
+    if (width <= 0 || height <= 0) return null
+    val toWindow = toWindow(coordinates) ?: return null
+    val drawNodes = ArrayList<LayoutNodeBridge.DrawNode>(entries.size)
+    val memberIndices = ArrayList<Int>(entries.size)
+    for (entry in entries) {
+      drawNodes += entry.drawNode
+      memberIndices += entry.aspectIndex
+    }
+    val pixels =
+      try {
+        drawChained(node, drawNodes, width, height)
+      } catch (e: RuntimeException) {
+        return null
+      }
+    if (!clip(node, first, pixels, recomputeLayerBlocks)) return null
+    val provenance = ComposeTextCapture.provenance(node)
+    val make =
+      {
+        id: NodeId,
+        bounds: PxRect,
+        from: String,
+        fingerprint: ImageFingerprint,
+        perimeter: PerimeterFingerprint? ->
+        DrawableAspect(id, bounds, from, fingerprint, opacity = node.opacity, perimeter)
+      }
+    val composite =
+      ImageInk.aspect(
+        pixels,
+        width,
+        height,
+        toWindow,
+        node.visibleBounds,
+        node.id,
+        provenance,
+        perimeterBandPx,
+        make,
+      ) as? DrawableAspect ?: return null
+    return DrawableAlternative(memberIndices, composite)
+  }
+
+  private fun iou(a: PxRect, b: PxRect): Float {
+    val ixLeft = maxOf(a.left, b.left)
+    val ixTop = maxOf(a.top, b.top)
+    val ixRight = minOf(a.right, b.right)
+    val ixBottom = minOf(a.bottom, b.bottom)
+    val ixArea = maxOf(0f, ixRight - ixLeft) * maxOf(0f, ixBottom - ixTop)
+    val unionArea = a.width * a.height + b.width * b.height - ixArea
+    return if (unionArea <= 0f) 0f else ixArea / unionArea
   }
 
   /**
@@ -265,6 +424,7 @@ object ComposeImageCapture {
     drawNode: LayoutNodeBridge.DrawNode,
     recomputeLayerBlocks: Boolean,
     reportUnverified: Boolean,
+    perimeterBandPx: Int = 0,
   ): Aspect? {
     val coordinates = drawNode.coordinates
     val width = coordinates.size.width
@@ -298,9 +458,15 @@ object ComposeImageCapture {
         null
       }
     }
-    val make = { id: NodeId, bounds: PxRect, from: String, fingerprint: ImageFingerprint ->
-      DrawableAspect(id, bounds, from, fingerprint, opacity = node.opacity)
-    }
+    val make =
+      {
+        id: NodeId,
+        bounds: PxRect,
+        from: String,
+        fingerprint: ImageFingerprint,
+        perimeter: PerimeterFingerprint? ->
+        DrawableAspect(id, bounds, from, fingerprint, opacity = node.opacity, perimeter)
+      }
     return ImageInk.aspect(
       pixels,
       width,
@@ -309,8 +475,40 @@ object ComposeImageCapture {
       node.visibleBounds,
       node.id,
       provenance,
+      perimeterBandPx,
       make,
     )
+  }
+
+  /**
+   * Composites [drawNodes] onto one bitmap by chaining [ContentDrawScope.drawContent] in modifier
+   * chain order, reproducing Compose's exact paint z-order (e.g. `BorderModifierNode` drawing after
+   * `drawContent()` on top of an inner `BackgroundNode` in Material 3 `OutlinedCard`).
+   */
+  @SuppressLint("UseKtx") // Avoids core-ktx: this code is compiled into each evaluated app.
+  private fun drawChained(
+    node: ComposeNode,
+    drawNodes: List<LayoutNodeBridge.DrawNode>,
+    width: Int,
+    height: Int,
+  ): IntArray {
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    try {
+      val layout = node.layoutInfo
+      CanvasDrawScope().draw(
+        layout.density,
+        layout.layoutDirection,
+        Canvas(AndroidCanvas(bitmap)),
+        drawNodes[0].coordinates.size.toSize(),
+      ) {
+        ChainedDrawingScope(this, drawNodes, index = 0).drawContent()
+      }
+      val pixels = IntArray(width * height)
+      bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+      return pixels
+    } finally {
+      bitmap.recycle()
+    }
   }
 
   /** Runs the node's own drawing on a bitmap and returns its colors, not premultiplied. */
@@ -401,6 +599,22 @@ object ComposeImageCapture {
   }
 
   /**
+   * A draw scope whose [drawContent] runs the next draw node in a same-coordinator group, stopping
+   * after the last node in the group so children and inner coordinators are not drawn.
+   */
+  private class ChainedDrawingScope(
+    private val scope: DrawScope,
+    private val drawNodes: List<LayoutNodeBridge.DrawNode>,
+    private val index: Int,
+  ) : ContentDrawScope, DrawScope by scope {
+    override fun drawContent() {
+      if (index >= drawNodes.size) return
+      val next = ChainedDrawingScope(scope, drawNodes, index + 1)
+      with(drawNodes[index].node) { next.draw() }
+    }
+  }
+
+  /**
    * Returns how [coordinates] map to the window, turns by multiples of 90 degrees and mirrors
    * included ([PxAxisTransform]), or `null` if they are turned by another angle or skewed, which
    * the axis-aligned aspect cannot describe. The map is read from where the origin and the ends of
@@ -448,6 +662,13 @@ object ComposeImageCapture {
    * scaled or rotated clips.
    */
   private const val CLIP_ROUNDING_PX = 1e-3f
+
+  /**
+   * Minimum ink-box IoU against the run's union box for a same-coordinator draw-node run to form a
+   * composited [DrawableAlternative] (keeps small localized decorations such as corner badges
+   * separate from full-card backgrounds).
+   */
+  private const val COMPOSITE_MIN_IOU = 0.80f
 
   /** Why an image that is turned by an angle that is not a multiple of 90 degrees is unverified. */
   internal const val ROTATED = "image is rotated by an angle that is not a multiple of 90 degrees"

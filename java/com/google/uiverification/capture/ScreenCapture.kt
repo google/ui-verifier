@@ -26,6 +26,7 @@ import com.google.uiverification.aspect.Aspect
 import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.Comparison
+import com.google.uiverification.aspect.DrawableAlternative
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.NodeId
@@ -174,6 +175,7 @@ object ScreenCapture {
     val composeAdapters = adapters.filterIsInstance<ComposeCaptureAdapter>()
     val windows = capturedWindows(root)
     val aspects = mutableListOf<Aspect>()
+    val drawableAlternatives = mutableListOf<DrawableAlternative>()
     val nodes = mutableListOf<CaptureNode>()
     val visited = mutableListOf<Pair<Node, ScreenWindow>>()
     // Running layer blocks again is safe only when both sides run the same code (docs/
@@ -221,15 +223,31 @@ object ScreenCapture {
               ComposeTextCapture.capture(node.composeNode)?.let {
                 aspects.add(onScreen(it, window))
               }
-              for (aspect in
-                ComposeImageCapture.capture(
+              val baseIndex = aspects.size
+              val composeToCompose = extras.comparison == Comparison.COMPOSE_TO_COMPOSE
+              val imageCapture =
+                ComposeImageCapture.captureWithAlternatives(
                   node.composeNode,
                   composeAdapters,
                   candidates,
-                  recomputeLayerBlocks = extras.comparison == Comparison.COMPOSE_TO_COMPOSE,
-                  reportDrawableUnverified = extras.comparison == Comparison.COMPOSE_TO_COMPOSE,
-                )) {
+                  recomputeLayerBlocks = composeToCompose,
+                  reportDrawableUnverified = composeToCompose,
+                  composeToCompose = composeToCompose,
+                )
+              for (aspect in imageCapture.aspects) {
                 aspects.add(onScreen(aspect, window))
+              }
+              for (alt in imageCapture.drawableAlternatives) {
+                val shiftedIndices = ArrayList<Int>(alt.memberIndices.size)
+                for (localIndex in alt.memberIndices) {
+                  shiftedIndices += baseIndex + localIndex
+                }
+                drawableAlternatives.add(
+                  DrawableAlternative(
+                    shiftedIndices,
+                    onScreen(alt.composite, window) as DrawableAspect,
+                  )
+                )
               }
             } catch (e: ComposeBridgeLinkageException) {
               aspects.add(
@@ -372,6 +390,7 @@ object ScreenCapture {
         if (migratedRoots.isEmpty()) null else GateCapture.facts(migratedRoots, excluded, strict),
         accessibility = a11yNodes?.let { AccessibilitySnapshot(it) },
         selectors = selectorEntries?.let { SelectorSnapshot(it) },
+        drawableAlternatives = drawableAlternatives,
       ),
       // A screen without Compose content (neither Compose nodes nor a Compose host) cannot be
       // compared as a Compose screen. Keeping HOST preserves the assertion when a Compose screen's
