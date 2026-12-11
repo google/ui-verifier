@@ -36,8 +36,14 @@ android {
   namespace = "com.google.uiverification.marker"
   // Apps depend on the marker from production code: a low minSdk, and a
   // compileSdk that apps on compileSdk 35 can build with (the AAR asks apps
-  // for at least its own compileSdk).
-  compileSdk = libs.versions.markerCompileSdk.get().toInt()
+  // for at least its own compileSdk). Compose 1.12+ requires compileSdk 37+,
+  // so only downgrade when building against Compose < 1.12; newer overrides
+  // inherit compileSdk 37.2 from the root build.
+  val (composeMajor, composeMinor) =
+    libs.versions.compose.get().split('.', '-').take(2).map(String::toInt)
+  if (composeMajor < 1 || (composeMajor == 1 && composeMinor < 12)) {
+    compileSdk = libs.versions.markerCompileSdk.get().toInt()
+  }
   defaultConfig { minSdk = libs.versions.markerComposeMinSdk.get().toInt() }
   sourceSets {
     // No manifest.srcFile: the manifest of the Bazel build only sets the
