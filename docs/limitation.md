@@ -766,6 +766,40 @@ is reported on the fingerprint. Migration advice: use `Modifier.clip(shape)`.
     another frame than the paint node's; the image is unverified ("image clip
     is rotated or scaled").
 
+## A `drawWithContent` modifier that records into a `GraphicsLayer`
+
+### What is not observed
+
+A Compose `DrawModifierNode` that records its content into a remembered
+`GraphicsLayer` during `drawWithContent` — for example
+`backdrop.layer.record { this@drawWithContent.drawContent() }; drawLayer(backdrop.layer)`
+(used for backdrop blur / glassmorphism effects such as ImageToolbox's
+`AppBackground`, or shareable screenshot cards such as Wikipedia's
+`YearInReviewShareCard`).
+
+### Why
+
+`ComposeImageCapture` isolates each `DrawModifierNode`'s own drawing by running
+`draw()` on `OwnDrawingScope`, whose `drawContent()` is a no-op so children are
+excluded. Because a draw lambda is opaque and cannot be inspected before
+execution without reflection ([overview.md R4]), re-running `draw()` during
+capture invokes `layer.record { drawContent() }` with an empty `drawContent()`,
+overwriting the remembered `GraphicsLayer` with blank pixels. Nearly every
+standard Compose draw modifier (`background`, `border`, `drawBehind`,
+`drawWithCache`) also calls `drawContent()`, so skipping modifiers that call
+`drawContent()` is not viable.
+
+### Consequence
+
+Capture does not crash (`ComposeToComposeEndToEndTest.imageToolboxRecordLayerDrawWithContent_doesNotCrashCapture`),
+and texts, images, affordances, and semantics remain unaffected. In
+Compose-to-Compose comparisons, both sides observe the same blank layer so no
+false positive is produced, but visual regressions inside the recorded backdrop
+layer itself are not observed (backdrop blur and translucent compositing are
+already out of scope). Screens that depend on preserving a remembered
+`GraphicsLayer` across capture steps can exclude that subtree with
+`verifierSkip`.
+
 ## One drawable that draws several images
 
 ### What is not paired
