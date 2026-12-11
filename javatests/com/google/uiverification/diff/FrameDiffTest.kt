@@ -226,6 +226,119 @@ class FrameDiffTest {
     assertThat(FrameDiff.invariantFaults(step)).isEmpty()
   }
 
+  @Test
+  fun removingFirstRepeatedIconDoesNotTeleportSecondIconOrCauseFalseReversal() {
+    fun rowIcon(id: String, top: Float) =
+      ContentDescriptionAspect(
+        nodeId = NodeId(id),
+        bounds = PxRect(10f, top, 58f, top + 48f),
+        provenance = "compose $id",
+        description = "Delete",
+      )
+    val left =
+      traceWithFrames(
+        listOf(
+          frame(0, rowIcon("c/1", 50f), rowIcon("c/2", 176f), c2c = true),
+          frame(48, rowIcon("c/1", 50f), rowIcon("c/2", 160f), c2c = true),
+          frame(96, rowIcon("c/1", 50f), rowIcon("c/2", 144f), c2c = true),
+          frame(144, rowIcon("c/1", 50f), rowIcon("c/2", 128f), c2c = true),
+        )
+      )
+    // First Delete icon disappears at +96 ms while second Delete icon continues moving smoothly up.
+    val right =
+      traceWithFrames(
+        listOf(
+          frame(0, rowIcon("c/1", 50f), rowIcon("c/2", 176f), c2c = true),
+          frame(48, rowIcon("c/1", 50f), rowIcon("c/2", 160f), c2c = true),
+          frame(96, rowIcon("c/2", 144f), c2c = true),
+          frame(144, rowIcon("c/2", 128f), c2c = true),
+        )
+      )
+
+    val step = FrameDiff.diff(listOf(left), listOf(right)).single()
+    assertThat(FrameDiff.invariantFaults(step)).isEmpty()
+    val trajectories = FrameDiff.trajectories(step, limit = Int.MAX_VALUE)
+    val second = trajectories.single { it.element == "description 'Delete' #2" }
+    assertThat(second.migrated.map { it?.top }).containsExactly(176, 160, 144, 128).inOrder()
+  }
+
+  @Test
+  fun dynamicContentDescriptionStaysOneTrajectoryAndCatchesReversal() {
+    fun progressNode(leftPx: Float, pct: Int) =
+      ContentDescriptionAspect(
+        nodeId = NodeId("c/progress"),
+        bounds = PxRect(leftPx, 100f, leftPx + 48f, 148f),
+        provenance = "compose progress",
+        description = "Progress $pct%",
+      )
+    val smooth =
+      traceWithFrames(
+        listOf(
+          frame(0, progressNode(0f, 0), c2c = true),
+          frame(48, progressNode(40f, 33), c2c = true),
+          frame(96, progressNode(80f, 66), c2c = true),
+          frame(144, progressNode(120f, 100), c2c = true),
+        )
+      )
+    val reversing =
+      traceWithFrames(
+        listOf(
+          frame(0, progressNode(0f, 0), c2c = true),
+          frame(48, progressNode(40f, 33), c2c = true),
+          frame(96, progressNode(30f, 66), c2c = true),
+          frame(144, progressNode(120f, 100), c2c = true),
+        )
+      )
+
+    val matchedStep = FrameDiff.diff(listOf(smooth), listOf(smooth)).single()
+    val matchedTrajectories = FrameDiff.trajectories(matchedStep, limit = Int.MAX_VALUE)
+    assertThat(matchedTrajectories).hasSize(1)
+    assertThat(matchedTrajectories.single().legacy.map { it?.left })
+      .containsExactly(0, 40, 80, 120)
+      .inOrder()
+    assertThat(FrameDiff.invariantFaults(matchedStep)).isEmpty()
+
+    val mutantStep = FrameDiff.diff(listOf(smooth), listOf(reversing)).single()
+    val mutantTrajectories = FrameDiff.trajectories(mutantStep, limit = Int.MAX_VALUE)
+    assertThat(mutantTrajectories).hasSize(1)
+    assertThat(FrameDiff.invariantFaults(mutantStep))
+      .containsExactly(
+        "description 'Progress 0%' moves back and forth along x on the right side only"
+      )
+  }
+
+  @Test
+  fun wrappedNodeWithDifferentNodeIdStillPairsAcrossSides() {
+    fun icon(id: String, leftPx: Float) =
+      ContentDescriptionAspect(
+        nodeId = NodeId(id),
+        bounds = PxRect(leftPx, 100f, leftPx + 48f, 148f),
+        provenance = "compose $id",
+        description = "Avatar",
+      )
+    // Both sides bounce intentionally (spring overshoot), but the right side wraps both the text
+    // and the icon in an extra Box, changing their NodeIds. They must still pair so no false
+    // one-sided reversal fault is emitted.
+    val bouncyXs = listOf(0f, 60f, 130f, 115f, 120f)
+    val left =
+      traceWithFrames(
+        bouncyXs.mapIndexed { i, x ->
+          frame(i * 48L, text("PANEL", x, id = "c/0/1"), icon("c/0/2", x), c2c = true)
+        }
+      )
+    val rightWrapped =
+      traceWithFrames(
+        bouncyXs.mapIndexed { i, x ->
+          frame(i * 48L, text("PANEL", x, id = "c/0/0/1"), icon("c/0/0/2", x), c2c = true)
+        }
+      )
+
+    val step = FrameDiff.diff(listOf(left), listOf(rightWrapped)).single()
+    assertThat(FrameDiff.invariantFaults(step)).isEmpty()
+    val trajectories = FrameDiff.trajectories(step, limit = Int.MAX_VALUE)
+    assertThat(trajectories.map { it.element }).containsExactly("'PANEL'", "description 'Avatar'")
+  }
+
   private fun frame(offsetMs: Long, vararg aspects: Aspect, c2c: Boolean = false): FrameCapture =
     FrameCapture(offsetMs, screen(*aspects, c2c = c2c))
 
@@ -240,9 +353,9 @@ class FrameDiffTest {
     )
   }
 
-  private fun text(value: String, left: Float): TextAspect =
+  private fun text(value: String, left: Float, id: String = "c/$value"): TextAspect =
     TextAspect(
-      nodeId = NodeId("c/$value"),
+      nodeId = NodeId(id),
       bounds = PxRect(left, 100f, left + 80f, 140f),
       provenance = "compose $value",
       text = value,

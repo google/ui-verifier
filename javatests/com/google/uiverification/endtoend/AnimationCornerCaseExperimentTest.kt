@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -446,13 +447,13 @@ class AnimationCornerCaseExperimentTest {
     }
     println("[EXP3A-REPEATED_ICONS] invariantFaults=$faults")
 
-    // Empirically verify that removing icon #1 causes icon #2 (moving up from y=176 toward y=116)
-    // to inherit the base key ("image 'Delete'"), creating a false jump (56 -> 150 -> 116) and a
-    // false reversal invariant fault!
-    val imageDelete = trajectories.first { it.element == "image 'Delete'" }
-    val rightYs = imageDelete.migrated.mapNotNull { it?.top }
-    assertThat(rightYs.max() - rightYs.min()).isAtLeast(50)
-    assertThat(faults).isNotEmpty()
+    // Removing icon #1 mid-animation must NOT teleport icon #2 onto icon #1's trajectory or emit
+    // any false reversal fault: icon #2 stays on "image 'Delete' #2" and moves smoothly up.
+    val secondIcon = trajectories.single { it.element == "image 'Delete' #2" }
+    val rightYs = secondIcon.migrated.mapNotNull { it?.top }
+    assertThat(rightYs.size).isAtLeast(5)
+    for (i in 1 until rightYs.size) assertThat(rightYs[i]).isAtMost(rightYs[i - 1])
+    assertThat(faults).isEmpty()
   }
 
   // ---------------------------------------------------------------------------
@@ -461,9 +462,12 @@ class AnimationCornerCaseExperimentTest {
 
   @Test
   fun exp3b_dynamicContentDescription_trajectoryKeySplit() {
-    val base1 = capture { dynamicContentDescriptionScreen(it, durationMs = 300) }
-    val base2 = capture { dynamicContentDescriptionScreen(it, durationMs = 300) }
-    val mutant = capture { dynamicContentDescriptionScreen(it, durationMs = 150) }
+    val base1 = capture { dynamicContentDescriptionScreen(it, durationMs = 300, reverse = false) }
+    val base2 = capture { dynamicContentDescriptionScreen(it, durationMs = 300, reverse = false) }
+    val mutant = capture { dynamicContentDescriptionScreen(it, durationMs = 150, reverse = false) }
+    val reversingMutant = capture {
+      dynamicContentDescriptionScreen(it, durationMs = 300, reverse = true)
+    }
 
     val matchedStep = FrameDiff.diff(listOf(base1), listOf(base2)).single()
     val matchedTrajectories = FrameDiff.trajectories(matchedStep, limit = Int.MAX_VALUE)
@@ -485,15 +489,18 @@ class AnimationCornerCaseExperimentTest {
         "progressKeysCount=${mutantProgressKeys.size}, keys=$mutantProgressKeys"
     )
 
+    val reversingStep = FrameDiff.diff(listOf(base1), listOf(reversingMutant)).single()
+    val reversingFaults = FrameDiff.invariantFaults(reversingStep)
+    println("[EXP3B-DYNAMIC_DESC] reversingFaults=$reversingFaults")
+
     assertThat(matchedStep.frames.size).isAtLeast(3)
     assertThat(matchedStep.firstDifference).isNull()
-    // On a matched pair, every frame has a different contentDescription ("Progress 0%", "Progress
-    // 16%", ...),
-    // so each key has only 1 sample and l == m -> trajectories() drops ALL of them (0 keys)!
-    assertThat(matchedProgressKeys).isEmpty()
-    // On a mutant, l != m so trajectories() splits the single moving node across many single-frame
-    // keys!
-    assertThat(mutantProgressKeys.size).isGreaterThan(3)
+    // Stable NodeId tracking keeps the moving node as ONE continuous trajectory per aspect kind
+    // (drawable + description) across all frames on both matched and mutant comparisons.
+    assertThat(matchedProgressKeys).hasSize(2)
+    assertThat(mutantProgressKeys).hasSize(2)
+    // Because it stays one continuous trajectory, a reversal mutant on the node is caught!
+    assertThat(reversingFaults).isNotEmpty()
   }
 
   // ---------------------------------------------------------------------------
@@ -882,16 +889,7 @@ class AnimationCornerCaseExperimentTest {
         Column {
           Text(SHOW_TEXT, Modifier.clickable { triggered = true })
           Box(Modifier.height(60.dp)) {
-            androidx.compose.animation.AnimatedVisibility(
-              visible = !(removeFirstMidway && triggered),
-              exit = fadeOut(tween(100, easing = LinearEasing)),
-            ) {
-              Icon(
-                imageVector = Icons.Default.Delete,
-                contentDescription = "Delete",
-                modifier = Modifier.size(32.dp),
-              )
-            }
+            FadingDeleteIcon(visible = !(removeFirstMidway && triggered))
           }
           Box(Modifier.height(60.dp)) {
             Icon(
@@ -904,9 +902,21 @@ class AnimationCornerCaseExperimentTest {
       }
     )
 
+  @Composable
+  private fun FadingDeleteIcon(visible: Boolean) {
+    AnimatedVisibility(visible = visible, exit = fadeOut(tween(100, easing = LinearEasing))) {
+      Icon(
+        imageVector = Icons.Default.Delete,
+        contentDescription = "Delete",
+        modifier = Modifier.size(32.dp),
+      )
+    }
+  }
+
   private fun dynamicContentDescriptionScreen(
     activity: ComponentActivity,
     durationMs: Int,
+    reverse: Boolean,
   ): TraceScenario =
     TraceScenario(
       harness.mountCompose(activity) {
@@ -918,10 +928,16 @@ class AnimationCornerCaseExperimentTest {
             label = "progress",
           )
         val pct = (progress * 100f).roundToInt()
+        val xPx =
+          if (reverse && progress in 0.4f..0.7f) {
+            ((1f - progress) * 120f).roundToInt()
+          } else {
+            (progress * 120f).roundToInt()
+          }
         Column {
           Text(SHOW_TEXT, Modifier.clickable { started = true })
           Box(
-            Modifier.offset { IntOffset((progress * 120f).roundToInt(), 0) }
+            Modifier.offset { IntOffset(xPx, 0) }
               .size(48.dp)
               .background(Color(0xFF4CAF50))
               .semantics { contentDescription = "Progress $pct%" }

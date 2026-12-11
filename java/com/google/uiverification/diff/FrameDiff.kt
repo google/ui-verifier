@@ -296,30 +296,179 @@ object FrameDiff {
 
   /**
    * The elements that move in the frames of [step] on either side, with their samples, those that
-   * moved differently first, at most [limit] of them. An element is a text, named by its text, or
-   * any other aspect, named by its kind and node; the first aspect of each name in a frame is used.
+   * moved differently first, at most [limit] of them.
+   *
+   * Within each side, unique texts are tracked across frames by their text (so a list reorder stays
+   * one trajectory), while repeated texts and all non-text aspects are tracked by their stable
+   * `(aspectKind, nodeId, occurrenceOnNode)` identity so removing a sibling or changing a node's
+   * `contentDescription` mid-animation never teleports or splits a trajectory. Across sides, tracks
+   * are paired first by identical tracking key and then by `(aspectKind, displayLabel)` for
+   * remaining unpaired tracks (supporting migrations and Compose refactors that wrap a node in an
+   * extra container).
    */
   fun trajectories(step: StepFrames, limit: Int = 8): List<Trajectory> {
-    val legacy = ArrayList<Map<String, FrameSample>?>(step.frames.size)
-    val migrated = ArrayList<Map<String, FrameSample>?>(step.frames.size)
-    val names = LinkedHashSet<String>()
-    for (frame in step.frames) {
-      val lSamples = frame.legacy?.let { samples(it) }
-      val mSamples = frame.migrated?.let { samples(it) }
-      legacy.add(lSamples)
-      migrated.add(mSamples)
-      lSamples?.keys?.let(names::addAll)
-      mSamples?.keys?.let(names::addAll)
-    }
+    val repeatedTexts = findRepeatedTexts(step)
+    val leftTracks = collectSideTracks(step.frames, isLegacy = true, repeatedTexts = repeatedTexts)
+    val rightTracks =
+      collectSideTracks(step.frames, isLegacy = false, repeatedTexts = repeatedTexts)
+    val pairs = pairSideTracks(leftTracks, rightTracks)
+    val offsets = step.frames.map { it.offsetMs }
+    val emptySamples = List<FrameSample?>(step.frames.size) { null }
+    val usedLabels = HashMap<String, Int>()
     val result = ArrayList<Trajectory>()
-    for (name in names) {
-      val l = legacy.map { it?.get(name) }
-      val m = migrated.map { it?.get(name) }
+    for ((left, right) in pairs) {
+      val baseLabel = left?.baseLabel ?: right!!.baseLabel
+      val count = (usedLabels[baseLabel] ?: 0) + 1
+      usedLabels[baseLabel] = count
+      val element = if (count == 1) baseLabel else "$baseLabel #$count"
+      val l = left?.samples ?: emptySamples
+      val m = right?.samples ?: emptySamples
       val moves = l.filterNotNull().distinct().size > 1 || m.filterNotNull().distinct().size > 1
       if (!moves && l == m) continue
-      result.add(Trajectory(name, step.frames.map { it.offsetMs }, l, m))
+      result.add(Trajectory(element, offsets, l, m))
     }
     return result.sortedByDescending { it.changed }.take(limit)
+  }
+
+  private sealed interface TrackKey {
+    data class UniqueText(val text: String) : TrackKey
+
+    data class ByNode(val kind: String, val nodeId: NodeId, val occurrence: Int) : TrackKey
+  }
+
+  private class SideTrack(
+    val key: TrackKey,
+    val kind: String,
+    val baseLabel: String,
+    val samples: ArrayList<FrameSample?>,
+  )
+
+  private fun findRepeatedTexts(step: StepFrames): Set<String> {
+    val repeated = HashSet<String>()
+    fun scan(frame: FrameCapture?) {
+      if (frame == null) return
+      val seen = HashSet<String>()
+      for (aspect in frame.capture.state.aspects) {
+        if (aspect is TextAspect && !seen.add(aspect.text)) {
+          repeated.add(aspect.text)
+        }
+      }
+    }
+    for (frame in step.frames) {
+      scan(frame.legacy)
+      scan(frame.migrated)
+    }
+    return repeated
+  }
+
+  private fun collectSideTracks(
+    frames: List<FrameComparison>,
+    isLegacy: Boolean,
+    repeatedTexts: Set<String>,
+  ): List<SideTrack> {
+    val tracksByKey = LinkedHashMap<TrackKey, SideTrack>()
+    val frameCount = frames.size
+    for ((frameIndex, comparison) in frames.withIndex()) {
+      val frame = if (isLegacy) comparison.legacy else comparison.migrated
+      if (frame == null) continue
+      val aspects = frame.capture.state.aspects
+      val descriptions = descriptionsOf(aspects)
+      val seenOnNode = HashMap<Pair<String, NodeId>, Int>()
+      for (aspect in aspects) {
+        val kind = MigrationScope.aspectKind(aspect)
+        val nodeKey = Pair(kind, aspect.nodeId)
+        val occurrence = (seenOnNode[nodeKey] ?: 0) + 1
+        seenOnNode[nodeKey] = occurrence
+        val key =
+          if (aspect is TextAspect && aspect.text !in repeatedTexts) {
+            TrackKey.UniqueText(aspect.text)
+          } else {
+            TrackKey.ByNode(kind, aspect.nodeId, occurrence)
+          }
+        var track = tracksByKey[key]
+        if (track == null) {
+          val samples = ArrayList<FrameSample?>(frameCount)
+          for (i in 0 until frameCount) samples.add(null)
+          track = SideTrack(key, kind, label(aspect, descriptions), samples)
+          tracksByKey[key] = track
+        }
+        if (track.samples[frameIndex] == null) {
+          track.samples[frameIndex] = toFrameSample(aspect)
+        }
+      }
+    }
+    return ArrayList(tracksByKey.values)
+  }
+
+  private fun pairSideTracks(
+    leftTracks: List<SideTrack>,
+    rightTracks: List<SideTrack>,
+  ): List<Pair<SideTrack?, SideTrack?>> {
+    val rightByKey = HashMap<TrackKey, Int>(rightTracks.size)
+    for ((index, track) in rightTracks.withIndex()) {
+      rightByKey[track.key] = index
+    }
+    val matchedRight = BooleanArray(rightTracks.size)
+    val leftPartner = IntArray(leftTracks.size) { -1 }
+
+    // Pass 1: exact TrackKey match (same unique text or same (kind, nodeId, occurrence)).
+    for ((leftIndex, left) in leftTracks.withIndex()) {
+      val rightIndex = rightByKey[left.key]
+      if (rightIndex != null && !matchedRight[rightIndex]) {
+        leftPartner[leftIndex] = rightIndex
+        matchedRight[rightIndex] = true
+      }
+    }
+
+    // Pass 2: fallback pairing by (kind, baseLabel) for unpaired tracks (e.g. migrations or
+    // refactors that wrap a node in an extra container, changing its NodeId).
+    val unpairedRightByLabel = HashMap<Pair<String, String>, ArrayDeque<Int>>()
+    for ((rightIndex, right) in rightTracks.withIndex()) {
+      if (matchedRight[rightIndex]) continue
+      val labelKey = Pair(right.kind, right.baseLabel)
+      unpairedRightByLabel.getOrPut(labelKey) { ArrayDeque() }.addLast(rightIndex)
+    }
+    for ((leftIndex, left) in leftTracks.withIndex()) {
+      if (leftPartner[leftIndex] >= 0) continue
+      val queue = unpairedRightByLabel[Pair(left.kind, left.baseLabel)] ?: continue
+      if (queue.isNotEmpty()) {
+        val rightIndex = queue.removeFirst()
+        leftPartner[leftIndex] = rightIndex
+        matchedRight[rightIndex] = true
+      }
+    }
+
+    val pairs = ArrayList<Pair<SideTrack?, SideTrack?>>(leftTracks.size + rightTracks.size)
+    for ((leftIndex, left) in leftTracks.withIndex()) {
+      val rightIndex = leftPartner[leftIndex]
+      pairs.add(Pair(left, if (rightIndex >= 0) rightTracks[rightIndex] else null))
+    }
+    for ((rightIndex, right) in rightTracks.withIndex()) {
+      if (!matchedRight[rightIndex]) {
+        pairs.add(Pair(null, right))
+      }
+    }
+    return pairs
+  }
+
+  private fun toFrameSample(aspect: Aspect): FrameSample {
+    val b = aspect.bounds
+    val opacity =
+      when (aspect) {
+        is TextAspect -> aspect.opacity
+        is ImageAspect -> aspect.opacity
+        is DrawableAspect -> aspect.opacity
+        else -> null
+      }
+    val progress = (aspect as? SemanticsAspect)?.progress?.current
+    return FrameSample(
+      b.left.roundToInt(),
+      b.top.roundToInt(),
+      (b.right - b.left).roundToInt(),
+      (b.bottom - b.top).roundToInt(),
+      opacity,
+      progress,
+    )
   }
 
   /**
@@ -438,37 +587,6 @@ object FrameDiff {
       }
     }
     return false
-  }
-
-  private fun samples(frame: FrameCapture): Map<String, FrameSample> {
-    val descriptions = descriptionsOf(frame.capture.state.aspects)
-    val samples = LinkedHashMap<String, FrameSample>()
-    val seenCounts = HashMap<String, Int>()
-    for (aspect in frame.capture.state.aspects) {
-      val baseName = label(aspect, descriptions)
-      val count = (seenCounts[baseName] ?: 0) + 1
-      seenCounts[baseName] = count
-      val name = if (count == 1) baseName else "$baseName #$count"
-      val b = aspect.bounds
-      val opacity =
-        when (aspect) {
-          is TextAspect -> aspect.opacity
-          is ImageAspect -> aspect.opacity
-          is DrawableAspect -> aspect.opacity
-          else -> null
-        }
-      val progress = (aspect as? SemanticsAspect)?.progress?.current
-      samples[name] =
-        FrameSample(
-          b.left.roundToInt(),
-          b.top.roundToInt(),
-          (b.right - b.left).roundToInt(),
-          (b.bottom - b.top).roundToInt(),
-          opacity,
-          progress,
-        )
-    }
-    return samples
   }
 
   /** The differences of [frame], one line each, for human-readable reports. */
