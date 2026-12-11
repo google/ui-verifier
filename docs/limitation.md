@@ -1419,6 +1419,50 @@ cut: an auto trace with a trace error, a suggested trace without one. The steps
 after the cut are not compared on that profile
 ([TODO](TODO.md#keep-suggested-scroll-chains-on-profiles-that-scroll-further)).
 
+## Soft keyboard (IME) and focus handoff inside `ViewPager2` and `BottomSheet`
+
+### What is not captured
+
+Under the Robolectric backend, tapping an editable field focuses it in the
+app's window, and `SetText` / `PerformImeAction` deliver text and editor
+actions directly. Real Android soft-keyboard (`InputMethodManager`) lifecycles
+are not simulated:
+
+*   no IME window opens or resizes the activity window (`adjustResize` window
+    insets);
+*   no `InputMethodManager` focus-handoff / window-relayout cycle runs when
+    tapping a Compose text field (`OutlinedTextField` / `BasicTextField`)
+    inside a `ViewPager2` (which wraps an internal `RecyclerView`) or a
+    `BottomSheetDialogFragment`.
+
+### Why
+
+On a device, the IME runs in a separate process and coordinates window insets
+and focus with the window manager and `InputMethodManager`. Robolectric does
+not run a system IME process or dispatch real `adjustResize` relayout passes
+when focus moves to an `AndroidComposeView`. In addition, hosting a child
+fragment standalone inside a full-screen `FragmentActivity` (rather than inside
+its real parent `ViewPager2` or `BottomSheetDialogFragment`) does not exercise
+parent-container focus or measurement interactions.
+
+### Consequence
+
+A migration where an `OutlinedTextField` briefly opens the soft keyboard and
+immediately loses focus on the first tap inside a settled `ViewPager2` page or
+`BottomSheetDialogFragment` will still pass under Robolectric.
+
+**Recommended practice:**
+
+*   When migrating a child fragment that is reused across multiple hosts (such
+    as a `ViewPager2` tab and a `BottomSheetDialogFragment`), prefer testing it
+    inside its real parent host (or using `ConstrainedHeightHost` for
+    `AT_MOST` / `WRAP_CONTENT` sheet containers) rather than only in a
+    standalone `MATCH_PARENT` shell activity.
+*   Whenever a migrated screen contains an editable text field inside a
+    `ViewPager2` or `BottomSheet`, run a quick focus smoke check on a real
+    device or emulator (see [Capture backends](device_backend.md)) to verify
+    that the first tap keeps focus and keeps the soft keyboard open.
+
 [P1]: ../overview.md#design-principles
 [P5]: ../overview.md#design-principles
 [affordances-limitation]: #affordances-do-not-decide-the-verdict
