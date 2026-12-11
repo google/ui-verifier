@@ -37,6 +37,34 @@ data class DrawableAspect(
   @ReportOnly override val provenance: String,
   override val fingerprint: ImageFingerprint,
   val opacity: Float? = null,
+  val perimeterFingerprint: PerimeterFingerprint? = null,
 ) : InkAspect {
   override fun moved(dx: Float, dy: Float): DrawableAspect = copy(bounds = bounds.moved(dx, dy))
+}
+
+/**
+ * An OR-alternative grouping of drawables drawn on the same coordinator (for example a node's
+ * `Modifier.background` and `Modifier.border`), allowing a Compose-to-Compose diff to match either
+ * the individual [DrawableAspect]s at [memberIndices] in [ScreenState.aspects] or their composited
+ * [composite] drawable.
+ *
+ * @property memberIndices distinct indices into [ScreenState.aspects], each pointing to a
+ *   [DrawableAspect]; must contain at least 2 indices.
+ * @property composite the single [DrawableAspect] produced by compositing the member draw nodes
+ *   together in paint order, with its own ink box, 6x6 fingerprint, and perimeter fingerprint.
+ */
+data class DrawableAlternative(val memberIndices: List<Int>, val composite: DrawableAspect) {
+  init {
+    require(memberIndices.size >= 2) {
+      "DrawableAlternative requires at least 2 members, got ${memberIndices.size}"
+    }
+    val seen = HashSet<Int>(memberIndices.size)
+    for (index in memberIndices) {
+      require(index >= 0) { "DrawableAlternative member index must be non-negative: $index" }
+      require(seen.add(index)) { "DrawableAlternative has duplicate member index: $index" }
+    }
+  }
+
+  /** Returns this alternative with [composite] moved by [dx] and [dy] pixels. */
+  fun moved(dx: Float, dy: Float): DrawableAlternative = copy(composite = composite.moved(dx, dy))
 }

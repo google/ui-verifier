@@ -57,9 +57,10 @@ import kotlinx.serialization.json.put
  * - Version 8: captures did not record strict mode.
  * - Version 9: captures did not record the time zone or the locales.
  * - Version 10 (current): records time zone and locales, plus optional `accessibility` and
- *   `selectors` state snapshots, and an optional `comparison` ([CaptureResult.comparison]), added
- *   without a new version: a capture without it reads with `null`, the comparison of every capture
- *   taken before it. Only a capture that asserts a comparison has `semantics` aspects
+ *   `selectors` state snapshots, an optional `comparison` ([CaptureResult.comparison]), optional
+ *   `perimeterFingerprint` on `drawable` aspects, and optional `drawableAlternatives` on a
+ *   [ScreenState], all added without a new version: captures without them read with `null` or an
+ *   empty list. Only a capture that asserts a comparison has `semantics` aspects
  *   ([SemanticsAspect]), so every capture written before them reads as before.
  *
  * Without those fields, positions cannot be compared across a multi-window screen, the diff cannot
@@ -101,6 +102,12 @@ object CaptureJson {
       put("windows", JsonArray(result.state.windows.map(::windowToJson)))
       put("nodes", JsonArray(result.state.nodes.map(::nodeToJson)))
       put("aspects", JsonArray(result.state.aspects.map(::aspectToJson)))
+      if (result.state.drawableAlternatives.isNotEmpty()) {
+        put(
+          "drawableAlternatives",
+          JsonArray(result.state.drawableAlternatives.map(::drawableAlternativeToJson)),
+        )
+      }
       result.state.gate?.let { put("gate", gateToJson(it)) }
       result.state.accessibility?.let { put("accessibility", accessibilityToJson(it)) }
       result.state.selectors?.let { put("selectors", selectorsToJson(it)) }
@@ -153,6 +160,12 @@ object CaptureJson {
     put("windows", JsonArray(probed.state.windows.map(::windowToJson)))
     put("nodes", JsonArray(probed.state.nodes.map(::nodeToJson)))
     put("aspects", JsonArray(probed.state.aspects.map(::aspectToJson)))
+    if (probed.state.drawableAlternatives.isNotEmpty()) {
+      put(
+        "drawableAlternatives",
+        JsonArray(probed.state.drawableAlternatives.map(::drawableAlternativeToJson)),
+      )
+    }
     probed.state.gate?.let { put("gate", gateToJson(it)) }
     probed.state.accessibility?.let { put("accessibility", accessibilityToJson(it)) }
     probed.state.selectors?.let { put("selectors", selectorsToJson(it)) }
@@ -183,6 +196,9 @@ object CaptureJson {
       gate = o["gate"]?.let { gateFromJson(it.asObject()) },
       accessibility = o["accessibility"]?.let { accessibilityFromJson(it.asObject()) },
       selectors = o["selectors"]?.let { selectorsFromJson(it.asObject()) },
+      drawableAlternatives =
+        if ("drawableAlternatives" !in o) emptyList()
+        else o.list("drawableAlternatives").map { drawableAlternativeFromJson(it.asObject()) },
     )
 
   private fun gateToJson(gate: GateFacts): JsonObject = buildJsonObject {
@@ -401,6 +417,7 @@ object CaptureJson {
       is DrawableAspect -> {
         put("fingerprint", aspect.fingerprint.hex)
         if (aspect.opacity != null) putFloat("opacity", aspect.opacity)
+        aspect.perimeterFingerprint?.let { put("perimeterFingerprint", it.hex) }
       }
       is ContentDescriptionAspect -> put("description", aspect.description)
       is UnverifiedAspect -> {
@@ -586,6 +603,7 @@ object CaptureJson {
           provenance,
           fingerprintFromJson(o.string("fingerprint")),
           if ("opacity" in o) o.floatOrNull("opacity") else null,
+          o.stringOrNull("perimeterFingerprint")?.let(::perimeterFingerprintFromJson),
         )
       "contentDescription" ->
         ContentDescriptionAspect(nodeId, bounds, provenance, o.string("description"))
@@ -681,6 +699,33 @@ object CaptureJson {
     } catch (e: IllegalArgumentException) {
       throw IllegalArgumentException("Bad image fingerprint '$hex'", e)
     }
+
+  private fun perimeterFingerprintFromJson(hex: String): PerimeterFingerprint =
+    try {
+      PerimeterFingerprint(hex)
+    } catch (e: IllegalArgumentException) {
+      throw IllegalArgumentException("Bad perimeter fingerprint '$hex'", e)
+    }
+
+  private fun drawableAlternativeToJson(alt: DrawableAlternative): JsonObject = buildJsonObject {
+    put("members", buildJsonArray { for (index in alt.memberIndices) add(index) })
+    put("composite", aspectToJson(alt.composite))
+  }
+
+  private fun drawableAlternativeFromJson(o: JsonObject): DrawableAlternative {
+    val members = ArrayList<Int>()
+    for (element in o.list("members")) {
+      val index =
+        numberContent(element, "members").toIntOrNull()
+          ?: throw IllegalArgumentException("Field 'members' element is not an integer: $element")
+      members += index
+    }
+    val composite = aspectFromJson(o.obj("composite"))
+    require(composite is DrawableAspect) {
+      "DrawableAlternative composite must be a drawable aspect: $composite"
+    }
+    return DrawableAlternative(members, composite)
+  }
 
   private fun accessibilityToJson(s: AccessibilitySnapshot): JsonObject = buildJsonObject {
     put("nodes", JsonArray(s.nodes.map(::a11yNodeToJson)))

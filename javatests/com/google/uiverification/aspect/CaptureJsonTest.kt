@@ -40,7 +40,12 @@ class CaptureJsonTest {
       firstBaseline = 20.5f,
       lastBaseline = 40.125f,
       style =
-        TextStyle(color = Argb(0x80FF0000.toInt()), fontSize = 14f, fontWeight = 700, italic = true),
+        TextStyle(
+          color = Argb(0x80FF0000.toInt()),
+          fontSize = 14f,
+          fontWeight = 700,
+          italic = true,
+        ),
     )
   private val textWithoutStyle =
     TextAspect(
@@ -942,7 +947,10 @@ class CaptureJsonTest {
           density = DENSITY,
           conditions = CONDITIONS,
           state =
-            ScreenState(aspects = listOf(hint), accessibility = AccessibilitySnapshot(listOf(node))),
+            ScreenState(
+              aspects = listOf(hint),
+              accessibility = AccessibilitySnapshot(listOf(node)),
+            ),
         )
       )
     val bad = json.replace(""""live":"POLITE"""", """"live":"UNKNOWN"""")
@@ -958,12 +966,143 @@ class CaptureJsonTest {
           density = DENSITY,
           conditions = CONDITIONS,
           state =
-            ScreenState(aspects = listOf(hint), accessibility = AccessibilitySnapshot(listOf(node))),
+            ScreenState(
+              aspects = listOf(hint),
+              accessibility = AccessibilitySnapshot(listOf(node)),
+            ),
         )
       )
     val bad = json.replace(""""provenance":"p"""", """"provenance":"p","actions":"click"""")
     assertThat(bad).contains(""""actions":"click"""")
     assertThrows(IllegalArgumentException::class.java) { CaptureJson.read(bad) }
+  }
+
+  @Test
+  fun roundTripsDrawablePerimeterFingerprintAndOmitsWhenNull() {
+    val withPerimeter =
+      drawable.copy(perimeterFingerprint = PerimeterFingerprint("ff00".repeat(24)))
+    val withResult = CaptureResult(DENSITY, CONDITIONS, listOf(withPerimeter))
+    val withJson = CaptureJson.write(withResult)
+
+    assertThat(withJson).contains(""""perimeterFingerprint":"${"ff00".repeat(24)}"""")
+    assertThat(CaptureJson.read(withJson)).isEqualTo(withResult)
+
+    val withoutResult = CaptureResult(DENSITY, CONDITIONS, listOf(drawable))
+    val withoutJson = CaptureJson.write(withoutResult)
+    assertThat(withoutJson).doesNotContain("perimeterFingerprint")
+    assertThat(CaptureJson.read(withoutJson)).isEqualTo(withoutResult)
+
+    val badHex = withJson.replace("ff00".repeat(24), "bad")
+    assertThrows(IllegalArgumentException::class.java) { CaptureJson.read(badHex) }
+  }
+
+  @Test
+  fun roundTripsDrawableAlternativesAndOmitsWhenEmpty() {
+    val bg =
+      DrawableAspect(
+        NodeId("c/1"),
+        rect,
+        "compose c/1 bg",
+        ImageFingerprint("f00f".repeat(36)),
+        opacity = 1f,
+        perimeterFingerprint = PerimeterFingerprint("f00f".repeat(24)),
+      )
+    val border =
+      DrawableAspect(
+        NodeId("c/1"),
+        rect,
+        "compose c/1 border",
+        ImageFingerprint("ff00".repeat(36)),
+        opacity = 1f,
+        perimeterFingerprint = PerimeterFingerprint("ff00".repeat(24)),
+      )
+    val composite =
+      DrawableAspect(
+        NodeId("c/1"),
+        rect,
+        "compose c/1 composite",
+        ImageFingerprint("f00f".repeat(36)),
+        opacity = 1f,
+        perimeterFingerprint = PerimeterFingerprint("ff00".repeat(24)),
+      )
+    val alt = DrawableAlternative(listOf(1, 2), composite)
+    val stateWithAlt =
+      ScreenState(aspects = listOf(hint, bg, border), drawableAlternatives = listOf(alt))
+    val result =
+      CaptureResult(
+        DENSITY,
+        CONDITIONS,
+        stateWithAlt,
+        probed = ProbedState(stateWithAlt, emptyList(), unverified = null, restored = true),
+      )
+    val json = CaptureJson.write(result)
+
+    assertThat(json).contains(""""drawableAlternatives":[""")
+    assertThat(CaptureJson.read(json)).isEqualTo(result)
+
+    val emptyResult = CaptureResult(DENSITY, CONDITIONS, listOf(hint, bg, border))
+    assertThat(CaptureJson.write(emptyResult)).doesNotContain("drawableAlternatives")
+  }
+
+  @Test
+  fun rejectsMalformedDrawableAlternatives() {
+    val bg =
+      DrawableAspect(
+        NodeId("c/1"),
+        rect,
+        "compose c/1 bg",
+        ImageFingerprint("f00f".repeat(36)),
+      )
+    val border =
+      DrawableAspect(
+        NodeId("c/1"),
+        rect,
+        "compose c/1 border",
+        ImageFingerprint("ff00".repeat(36)),
+      )
+    val alt = DrawableAlternative(listOf(1, 2), bg)
+    val validJson =
+      CaptureJson.write(
+        CaptureResult(
+          DENSITY,
+          CONDITIONS,
+          ScreenState(aspects = listOf(hint, bg, border), drawableAlternatives = listOf(alt)),
+        )
+      )
+
+    val broken =
+      listOf(
+        // Out-of-bounds index
+        validJson.replace(""""members":[1,2]""", """"members":[1,99]"""),
+        // Negative index
+        validJson.replace(""""members":[1,2]""", """"members":[-1,2]"""),
+        // Index 0 points to HintAspect, not DrawableAspect
+        validJson.replace(""""members":[1,2]""", """"members":[0,2]"""),
+        // Fewer than 2 members
+        validJson.replace(""""members":[1,2]""", """"members":[1]"""),
+        validJson.replace(""""members":[1,2]""", """"members":[]"""),
+        // Duplicate member indices
+        validJson.replace(""""members":[1,2]""", """"members":[1,1]"""),
+        // Non-integer member index
+        validJson.replace(""""members":[1,2]""", """"members":[1,2.5]"""),
+        validJson.replace(""""members":[1,2]""", """"members":["1","2"]"""),
+        // Composite is not a drawable aspect
+        validJson.replace(""""composite":{"kind":"drawable"""", """"composite":{"kind":"image""""),
+      )
+    for (bad in broken) {
+      assertThat(bad).isNotEqualTo(validJson)
+      assertThrows(bad, IllegalArgumentException::class.java) { CaptureJson.read(bad) }
+    }
+
+    // Overlapping alternatives sharing a member index are rejected.
+    val extra = border.copy(nodeId = NodeId("c/2"))
+    assertThrows(IllegalArgumentException::class.java) {
+      ScreenState(
+        aspects = listOf(hint, bg, border, extra),
+        drawableAlternatives =
+          listOf(DrawableAlternative(listOf(1, 2), bg), DrawableAlternative(listOf(2, 3), border)),
+      )
+    }
   }
 
   private companion object {
