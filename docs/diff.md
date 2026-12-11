@@ -851,12 +851,28 @@ images are paired with images:
     for debugging. They do not change the verdict or the counts.
 4.  In a Compose-to-Compose comparison (see
     [Compose-to-Compose comparisons](#compose-to-compose-comparisons)), the
-    drawables still left over are paired with each other by
-    `AspectMatcher.matchSimilar` (by similar fingerprint, then by overlap) and
-    compared by `ImageDiff` with their edges in `Category.COMPONENT`, so that
-    a changed color, shape, inset, or dropped background decides the developer
-    verdict; an unpaired drawable is missing or unexpected (or unverified next
-    to an unobserved node), and `unpairedDrawables` is empty.
+    drawables still left over are paired and compared by `ImageDiff` with their
+    edges in `Category.COMPONENT`, so that a changed color, shape, inset, or
+    dropped background decides the developer verdict; an unpaired drawable is
+    missing or unexpected (or unverified next to an unobserved node), and
+    `unpairedDrawables` is empty.
+    *   **Perimeter-band fingerprint (`PerimeterFingerprint`).** Each Compose
+        `DrawableAspect` also carries a 4-edge × 6-segment perimeter-band
+        fingerprint of thickness `ceil(1.dp)` (`maxDifference <= 1`), so thin
+        `1.dp` borders (including low-contrast Material 3 `outlineVariant`) and
+        corner-radius changes on large cards are not diluted by the 6×6
+        interior grid.
+    *   **OR-alternative drawable groups (`DrawableAlternative`).** Consecutive
+        non-measuring draw nodes on the same `LayoutCoordinates` whose
+        individual ink boxes each overlap their union box with IoU ≥ 0.80 are
+        also composited onto one bitmap by chaining `ContentDrawScope.drawContent()`
+        in modifier order (preserving z-order for Material 3 `OutlinedCard` /
+        `Surface`, `background + border`, and stacked translucent backgrounds
+        while keeping small localized `drawBehind` badges separate and skipping
+        0-pixel idle ripples). Diffing runs Round 1 (similar 1:1) first, then
+        resolves eligible `1-or-N` OR alternatives before Round 2 overlap
+        fallback, so refactoring `background + border` ↔ `drawWithCache`
+        matches while border/color/radius/badge mutants fail.
 
 A drawable matches an image in the first round only when both have the same
 ink at the same place, so it can pair the wrong drawable only if the other

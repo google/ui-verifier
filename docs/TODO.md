@@ -278,19 +278,36 @@ cataloged in
     7.  **Material 3 `Surface` / `Card` vs. `Box(Modifier.background().border())`**
         — reduces structural chrome false positives when the rendered pixels
         are identical.
-*   **Required R1 experimental validation.** None of the gains above may be
-    assumed from design alone ([overview.md R1], [R2], [R5]). Before enabling
-    OR in production, every claimed case must be backed by real-rendering
-    experiments proving:
-    1.  **Matched pairs**: `background + border` ↔ `drawWithCache`, stacked
-        translucent backgrounds, `RatingBar` ↔ 5 `Icon` stars, and 1 px icon
-        ink-box edge shifts all report `MATCHED`.
-    2.  **Mutants**: deleting `.border(1.dp, stroke)`, changing border color or
-        corner radius, deleting a small `16.dp` `drawBehind` badge, changing
-        star count (4 vs. 5), or moving `onDrawBehind` to a foreground
-        `drawWithContent` overlay all report `UNMATCHED` (zero dilution false
-        negatives).
-    3.  **Budget (R5)**: measure Compose-side capture latency and JSON size
+*   **Status (Compose-to-Compose `1-or-N` drawable OR implemented).** The core
+    Compose-to-Compose `1-or-N` drawable OR pipeline is implemented and backed
+    by `DrawableAlternativeExperimentTest`, `ComposeDrawableAlternativeCaptureTest`,
+    `DiffTest`, and `ComposeDrawableEndToEndTest`:
+    1.  `LayoutNodeBridge.drawNodes` recursively unwraps `DelegatingNode`s
+        (`BorderModifierNode`, `ClickableNode`).
+    2.  `ComposeImageCapture.captureWithAlternatives` computes a
+        density-invariant `ceil(1.dp)` `PerimeterFingerprint` (4 edges × 6
+        segments, `maxDifference <= 1`) on every Compose-to-Compose
+        `DrawableAspect` and emits a `DrawableAlternative` (via chained
+        `ContentDrawScope.drawContent()`, preserving Material 3 `OutlinedCard`
+        z-order) for same-coordinates runs of ≥ 2 non-empty draw nodes whose
+        individual ink boxes all satisfy IoU ≥ 0.80 against their union box.
+    3.  `Diff.compareComposeDrawables` runs Round 1 (similar 1:1) → symmetric
+        OR-alternative resolution (`N-vs-1` and `1-vs-N`) → Round 2 overlap
+        fallback → unpaired reporting.
+*   **Remaining future extensions (open):**
+    1.  **N-vs-M composite-vs-composite / partial contiguous intervals** (e.g.,
+        3 modifiers refactored into `2 + 1` or `2` refactored into `2` different
+        splits).
+    2.  **Unmerged `SemanticsAspect` splitting** across extracted child
+        composables (and additional semantic properties such as `Selected`,
+        `Heading`, `LiveRegion`, `Error`, `isClearingSemantics`).
+    3.  **[limitation.md: One drawable that draws several images](limitation.md#one-drawable-that-draws-several-images)**
+        (e.g., `RatingBar`'s single progress drawable vs. a Compose `Row` of 5
+        `Icon` stars).
+    4.  **[TODO: Tolerate a one-pixel difference of a small image's ink box](#tolerate-a-one-pixel-difference-of-a-small-images-ink-box)**
+        ([limitation.md](limitation.md#a-one-pixel-difference-of-a-small-icons-ink-box))
+        via per-candidate 1 px-padded union box OR.
+    5.  **Budget (R5)**: measure Compose-side capture latency and JSON size
         overhead on real OSS screens (`ImageToolbox`, `Home Assistant`) to
         confirm `1-or-N` stays within the performance budget.
 
