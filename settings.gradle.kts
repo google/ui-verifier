@@ -31,6 +31,14 @@ dependencyResolutionManagement {
     google()
     mavenCentral()
   }
+  versionCatalogs {
+    create("libs") {
+      val composeOverride = providers.gradleProperty("ui_verification.compose_version").orNull
+      if (!composeOverride.isNullOrBlank()) version("compose", composeOverride)
+      val m3Override = providers.gradleProperty("ui_verification.compose_material3_version").orNull
+      if (!m3Override.isNullOrBlank()) version("composeMaterial3", m3Override)
+    }
+  }
 }
 
 rootProject.name = "ui-verification-oracle"
