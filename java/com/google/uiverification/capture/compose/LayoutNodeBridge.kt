@@ -40,6 +40,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.ModifierInfo
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.InteroperableComposeUiNode
 import androidx.compose.ui.node.ModifierNodeElement
@@ -534,14 +535,36 @@ object LayoutNodeBridge {
     val result = ArrayList<DrawNode>()
     var current: Modifier.Node? = chain.head
     while (current != null && current !== chain.tail) {
-      val coordinator = current.coordinator
-      val draws = (current.kindSet and Nodes.Draw.mask) != 0
-      if (draws && current is DrawModifierNode && current.isAttached && coordinator != null) {
-        result += DrawNode(current, coordinator, (current.kindSet and Nodes.Layout.mask) != 0)
-      }
+      collectDrawNodes(current, outerMeasures = false, result)
       current = current.child
     }
     result
+  }
+
+  /**
+   * Collects attached [DrawModifierNode]s from [node], recursively unwrapping [DelegatingNode]s
+   * (such as `BorderModifierNode`) without double-emitting a [DelegatingNode] that itself
+   * implements [DrawModifierNode].
+   */
+  private fun collectDrawNodes(
+    node: Modifier.Node,
+    outerMeasures: Boolean,
+    out: MutableList<DrawNode>,
+  ) {
+    if (!node.isAttached) return
+    if ((node.kindSet and Nodes.Draw.mask) == 0) return
+    val coordinator = node.coordinator ?: return
+    if (node is DrawModifierNode) {
+      val measures = outerMeasures || (node.kindSet and Nodes.Layout.mask) != 0
+      out += DrawNode(node, coordinator, measures)
+    } else if (node is DelegatingNode) {
+      val nextOuterMeasures = outerMeasures || node is androidx.compose.ui.node.LayoutModifierNode
+      var delegate: Modifier.Node? = node.delegate
+      while (delegate != null) {
+        collectDrawNodes(delegate, nextOuterMeasures, out)
+        delegate = delegate.child
+      }
+    }
   }
 
   /**

@@ -145,9 +145,9 @@ class DrawableAlternativeExperimentTest {
           "names=$names, measures=${unwrapped.map { it.measures }}, sameCoords=$sameCoords, " +
           "boxes=$boxes, nonZeroPx=$nonZeroCounts, iou=$iou"
       )
-      // Current LayoutNodeBridge.drawNodes misses BorderModifierNode because it is a
-      // DelegatingNode.
-      assertThat(bridgeNodes).hasSize(1)
+      // LayoutNodeBridge.drawNodes now unwraps DelegatingNode (BorderModifierNode ->
+      // CacheDrawModifierNodeImpl), matching unwrappedDrawNodes.
+      assertThat(bridgeNodes).hasSize(2)
       // Unwrapping DelegatingNode finds both BackgroundNode and Border's CacheDrawModifierNodeImpl.
       assertThat(unwrapped).hasSize(2)
       assertThat(unwrapped[0].measures).isFalse()
@@ -184,7 +184,7 @@ class DrawableAlternativeExperimentTest {
         "measures=${unwrapped.map { it.measures }}, sameCoords=$sameCoords, " +
         "sizes=${unwrapped.map { it.coordinates.size }}, boxes=$boxes, iou=$iou"
     )
-    assertThat(bridgeNodes).hasSize(1)
+    assertThat(bridgeNodes).hasSize(2)
     assertThat(unwrapped).hasSize(2)
     assertThat(sameCoords).isFalse()
   }
@@ -235,7 +235,7 @@ class DrawableAlternativeExperimentTest {
     )
 
     assertThat(lazyUnwrapped).hasSize(1)
-    assertThat(eagerBridge).hasSize(1)
+    assertThat(eagerBridge).hasSize(2)
     assertThat(eagerUnwrapped).hasSize(2)
     assertThat(eagerSameCoords).isTrue()
     // BackgroundNode draws all pixels; idle RippleNode draws 0 pixels.
