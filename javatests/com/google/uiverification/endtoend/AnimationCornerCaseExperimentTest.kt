@@ -19,16 +19,21 @@ package com.google.uiverification.endtoend
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.repeatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -39,6 +44,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -58,16 +64,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -93,6 +104,7 @@ import com.google.uiverification.diff.StepFrames
 import com.google.uiverification.diff.TraceDiff
 import com.google.uiverification.diff.Verdict
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -700,6 +712,138 @@ class AnimationCornerCaseExperimentTest {
   }
 
   // ---------------------------------------------------------------------------
+  // 6a. Crossfade (matched pair + duration mutant)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp6a_crossfade_matchedAndMutant() {
+    val base1 = capture { crossfadeScreen(it, durationMs = 300) }
+    val base2 = capture { crossfadeScreen(it, durationMs = 300) }
+    val mutant = capture { crossfadeScreen(it, durationMs = 100) }
+
+    val matched = FrameDiff.diff(listOf(base1), listOf(base2)).single()
+    val diff = FrameDiff.diff(listOf(base1), listOf(mutant)).single()
+    logComparison("EXP6A-CROSSFADE", matched, diff)
+
+    assertThat(matched.frames.size).isAtLeast(3)
+    assertThat(matched.firstDifference).isNull()
+    assertThat(diff.firstDifference).isNotNull()
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6b. SeekableTransitionState (seekTo + animateTo)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp6b_seekableTransitionState_matchedAndMutant() {
+    val base1 = capture { seekableTransitionScreen(it, initialFraction = 0.25f, durationMs = 300) }
+    val base2 = capture { seekableTransitionScreen(it, initialFraction = 0.25f, durationMs = 300) }
+    val mutant = capture { seekableTransitionScreen(it, initialFraction = 0.70f, durationMs = 300) }
+
+    val matched = FrameDiff.diff(listOf(base1), listOf(base2)).single()
+    val diff = FrameDiff.diff(listOf(base1), listOf(mutant)).single()
+    logComparison("EXP6B-SEEKABLE", matched, diff)
+
+    assertThat(matched.frames.size).isAtLeast(3)
+    assertThat(matched.firstDifference).isNull()
+    assertThat(diff.firstDifference).isNotNull()
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6c. Canvas draw-phase animation (drawArc progress sweep)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp6c_canvasDrawArcAnimation_matchedAndMutant() {
+    val base1 = capture { canvasArcScreen(it, durationMs = 300, targetSweep = 300f) }
+    val base2 = capture { canvasArcScreen(it, durationMs = 300, targetSweep = 300f) }
+    val mutant = capture { canvasArcScreen(it, durationMs = 120, targetSweep = 300f) }
+
+    val matched = FrameDiff.diff(listOf(base1), listOf(base2)).single()
+    val diff = FrameDiff.diff(listOf(base1), listOf(mutant)).single()
+    logComparison("EXP6C-CANVAS_ARC", matched, diff)
+
+    assertThat(matched.frames.size).isAtLeast(3)
+    assertThat(matched.firstDifference).isNull()
+    assertThat(diff.firstDifference).isNotNull()
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6d. LookaheadScope + Modifier.animateBounds
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp6d_lookaheadScopeAnimateBounds_empiricalImageClassificationFinding() {
+    val base1 = capture { lookaheadBoundsScreen(it, durationMs = 300) }
+    val base2 = capture { lookaheadBoundsScreen(it, durationMs = 300) }
+
+    val matched = FrameDiff.diff(listOf(base1), listOf(base2)).single()
+    val unverifiedReasons =
+      base1.steps
+        .single()
+        .frames
+        .first()
+        .capture
+        .state
+        .aspects
+        .filterIsInstance<UnverifiedAspect>()
+        .map { it.reason }
+    println(
+      "[EXP6D-LOOKAHEAD] frames=${matched.frames.size}, " +
+        "firstDiff=${matched.firstDifference?.offsetMs}, unverified=$unverifiedReasons"
+    )
+    // Empirical R1 finding (tracked in docs/issues.md): Modifier.animateBounds implements both
+    // LayoutModifierNode and DrawModifierNode without drawing its own pixels, so
+    // ComposeImageCapture classifies it as an empty image node and emits UnverifiedAspect.
+    assertThat(matched.frames.size).isAtLeast(3)
+    assertThat(unverifiedReasons).contains("image node draws nothing; its image may not load")
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6e. Material 3 SwipeToDismissBox (matched pair + mutant)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp6e_swipeToDismissBox_matchedAndMutant() {
+    val swipe = UiAction.Swipe(UiTarget(text = "SWIPE_ITEM"), SwipeDirection.START)
+    val base1 = capture(listOf(swipe)) { swipeToDismissScreen(it, bgColor = Color.Red) }
+    val base2 = capture(listOf(swipe)) { swipeToDismissScreen(it, bgColor = Color.Red) }
+    val mutant = capture(listOf(swipe)) { swipeToDismissScreen(it, bgColor = Color.Green) }
+
+    val matchedSteps = FrameDiff.diff(listOf(base1), listOf(base2))
+    val diffSteps = FrameDiff.diff(listOf(base1), listOf(mutant))
+    assertThat(matchedSteps).isNotEmpty()
+    for (s in matchedSteps) {
+      println(
+        "[EXP6E-SWIPE_DISMISS] matched ${s.name}: frames=${s.frames.size}, diff=${s.firstDifference?.offsetMs}"
+      )
+      assertThat(s.firstDifference).isNull()
+    }
+    var caught = false
+    for (s in diffSteps) {
+      println(
+        "[EXP6E-SWIPE_DISMISS] mutant ${s.name}: frames=${s.frames.size}, diff=${s.firstDifference?.offsetMs}"
+      )
+      if (s.firstDifference != null) caught = true
+    }
+    assertThat(caught).isTrue()
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6f. 3D perspective rotationX transform (verifies non-uniform text is UNVERIFIED)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp6f_3dPerspectiveRotationX_reportsUnverifiedForNonUniformText() {
+    val trace = capture { perspectiveFlipScreen(it) }
+    val settled = checkNotNull(trace.steps.single().settled)
+    val unverifiedReasons =
+      settled.state.aspects.filterIsInstance<UnverifiedAspect>().map { it.reason }
+    println("[EXP6F-3D_FLIP] settled unverified=$unverifiedReasons")
+    assertThat(unverifiedReasons).contains("text is scaled or rotated")
+  }
+
+  // ---------------------------------------------------------------------------
   // Helpers & Test Screens
   // ---------------------------------------------------------------------------
 
@@ -1165,6 +1309,144 @@ class AnimationCornerCaseExperimentTest {
         Column {
           Text("Cancel", Modifier.clickable { entered = false })
           Text(PANEL, Modifier.offset(x = offsetX))
+        }
+      }
+    )
+
+  private fun crossfadeScreen(activity: ComponentActivity, durationMs: Int): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var second by remember { mutableStateOf(false) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { second = true })
+          Crossfade(
+            targetState = second,
+            animationSpec = tween(durationMs, easing = LinearEasing),
+            label = "crossfade",
+          ) { isSecond ->
+            if (isSecond) {
+              Box(Modifier.size(120.dp).background(Color(0xFF4CAF50))) { Text("SECOND") }
+            } else {
+              Box(Modifier.size(120.dp).background(Color(0xFF2196F3))) { Text("FIRST") }
+            }
+          }
+        }
+      }
+    )
+
+  private fun seekableTransitionScreen(
+    activity: ComponentActivity,
+    initialFraction: Float,
+    durationMs: Int,
+  ): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val state = remember { SeekableTransitionState(false) }
+        val scope = rememberCoroutineScope()
+        val transition = rememberTransition(state, label = "seekable")
+        val offsetX by
+          transition.animateDp(
+            transitionSpec = { tween(durationMs, easing = LinearEasing) },
+            label = "seekX",
+          ) { active ->
+            if (active) 140.dp else 0.dp
+          }
+        Column {
+          Text(
+            SHOW_TEXT,
+            Modifier.clickable {
+              scope.launch {
+                state.seekTo(initialFraction, targetState = true)
+                state.animateTo(targetState = true)
+              }
+            },
+          )
+          Text("SEEK", Modifier.offset(x = offsetX))
+        }
+      }
+    )
+
+  private fun canvasArcScreen(
+    activity: ComponentActivity,
+    durationMs: Int,
+    targetSweep: Float,
+  ): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var active by remember { mutableStateOf(false) }
+        val sweep by
+          animateFloatAsState(
+            targetValue = if (active) targetSweep else 45f,
+            animationSpec = tween(durationMs, easing = LinearEasing),
+            label = "arc",
+          )
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { active = true })
+          Canvas(Modifier.size(100.dp)) {
+            drawArc(
+              color = Color(0xFF1E88E5),
+              startAngle = -90f,
+              sweepAngle = sweep,
+              useCenter = false,
+              style = Stroke(width = 12.dp.toPx()),
+            )
+          }
+        }
+      }
+    )
+
+  private fun lookaheadBoundsScreen(activity: ComponentActivity, durationMs: Int): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var expanded by remember { mutableStateOf(false) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { expanded = true })
+          LookaheadScope {
+            val transform = BoundsTransform { _, _ -> tween(durationMs, easing = LinearEasing) }
+            Box(
+              Modifier.animateBounds(lookaheadScope = this, boundsTransform = transform)
+                .size(if (expanded) 160.dp else 60.dp)
+                .background(Color(0xFF9C27B0))
+            ) {
+              Text("MORPH")
+            }
+          }
+        }
+      }
+    )
+
+  private fun swipeToDismissScreen(activity: ComponentActivity, bgColor: Color): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val state = rememberSwipeToDismissBoxState()
+        SwipeToDismissBox(
+          state = state,
+          backgroundContent = {
+            Box(Modifier.fillMaxSize().background(bgColor)) { Text("DISMISS_BG") }
+          },
+          modifier = Modifier.fillMaxWidth().height(64.dp),
+        ) {
+          Box(Modifier.fillMaxSize().background(Color.White)) { Text("SWIPE_ITEM") }
+        }
+      }
+    )
+
+  private fun perspectiveFlipScreen(activity: ComponentActivity): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var flipped by remember { mutableStateOf(false) }
+        Column {
+          Text(SHOW_TEXT, Modifier.clickable { flipped = true })
+          Box(
+            Modifier.size(80.dp)
+              .graphicsLayer {
+                rotationX = if (flipped) 45f else 0f
+                cameraDistance = 4f * density
+              }
+              .background(Color.Blue)
+          ) {
+            Text("FLIP")
+          }
         }
       }
     )
