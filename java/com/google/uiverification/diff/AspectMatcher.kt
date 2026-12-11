@@ -87,7 +87,12 @@ object AspectMatcher {
   const val DISTANCE_STEP_PX = 0.001f
 
   /** A legacy aspect and the migrated aspect it is paired with. */
-  class Match<out T : Aspect>(val legacy: T, val migrated: T)
+  class Match<out T : Aspect>(
+    val legacy: T,
+    val migrated: T,
+    val legacyIndex: Int = -1,
+    val migratedIndex: Int = -1,
+  )
 
   /**
    * @property matches the pairs, round 1 first; each round in order of the legacy aspects.
@@ -148,7 +153,7 @@ object AspectMatcher {
     pairWholeContent(legacy, migrated, whole, scope, pairing)
     val matches = ArrayList<Match<T>>()
     for ((i, j) in pairing.migratedIndexOf.withIndex()) {
-      if (j >= 0) matches += Match(legacy[i], migrated[j])
+      if (j >= 0) matches += Match(legacy[i], migrated[j], i, j)
     }
     matches += pairOverlapping(legacy, migrated, pairing, neighborhood)
     return Result(
@@ -205,12 +210,17 @@ object AspectMatcher {
     similar: (T, T) -> Boolean,
   ): Result<T> = matchSimilar(legacy, migrated, AnchorScope.NONE, similar)
 
-  /** Pairs [legacy] with [migrated] as [matchSimilar] does, scoped by the anchors of [scope]. */
+  /**
+   * Pairs [legacy] with [migrated] as [matchSimilar] does, scoped by the anchors of [scope]. When
+   * [overlapFallback] is `false`, only Round 1 (similar content) runs and Round 2 overlap pairing
+   * is skipped.
+   */
   fun <T : Aspect> matchSimilar(
     legacy: List<T>,
     migrated: List<T>,
     scope: AnchorScope,
     similar: (T, T) -> Boolean,
+    overlapFallback: Boolean = true,
   ): Result<T> {
     val pairing = Pairing(legacy.size, migrated.size)
     for ((legacyIndices, migratedIndices) in scoped(legacy, migrated, scope)) {
@@ -226,9 +236,11 @@ object AspectMatcher {
     )
     val matches = ArrayList<Match<T>>()
     for ((i, j) in pairing.migratedIndexOf.withIndex()) {
-      if (j >= 0) matches += Match(legacy[i], migrated[j])
+      if (j >= 0) matches += Match(legacy[i], migrated[j], i, j)
     }
-    matches += pairOverlapping(legacy, migrated, pairing)
+    if (overlapFallback) {
+      matches += pairOverlapping(legacy, migrated, pairing)
+    }
     return Result(
       matches,
       legacy.filterIndexed { i, _ -> !pairing.isLegacyPaired(i) },
@@ -491,7 +503,9 @@ object AspectMatcher {
       overlapping += c
     }
     overlapping.sortBy { it.legacyIndex }
-    return overlapping.map { Match(legacy[it.legacyIndex], migrated[it.migratedIndex]) }
+    return overlapping.map {
+      Match(legacy[it.legacyIndex], migrated[it.migratedIndex], it.legacyIndex, it.migratedIndex)
+    }
   }
 
   /** How far a migrated aspect's center is from its legacy aspect's, in pixels. */

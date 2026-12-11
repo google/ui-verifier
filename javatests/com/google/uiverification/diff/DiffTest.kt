@@ -28,6 +28,7 @@ import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.CaptureWindow
 import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.ContentDescriptionAspect
+import com.google.uiverification.aspect.DrawableAlternative
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.GateFacts
@@ -36,6 +37,7 @@ import com.google.uiverification.aspect.HintAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
 import com.google.uiverification.aspect.NodeId
+import com.google.uiverification.aspect.PerimeterFingerprint
 import com.google.uiverification.aspect.ProbedField
 import com.google.uiverification.aspect.ProbedState
 import com.google.uiverification.aspect.PxRect
@@ -1099,7 +1101,10 @@ class DiffTest {
       ScreenState(
         aspects.toList(),
         gate =
-          GateFacts(listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())), windows),
+          GateFacts(
+            listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())),
+            windows,
+          ),
       )
     )
 
@@ -1507,6 +1512,245 @@ class DiffTest {
       .isTrue()
   }
 
+  @Test
+  fun composeToComposeDrawableAlternative_twoVsOneConsolidationMatches() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val bg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val border = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val composite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val unified = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(bg, border),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), composite)),
+        )
+      )
+    val mig = composeCapture(ScreenState(aspects = listOf(unified)))
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(MATCHED)
+    assertThat(report.findings).hasSize(1)
+  }
+
+  @Test
+  fun composeToComposeDrawableAlternative_oneVsTwoSplitMatches() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val unified = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val bg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val border = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val composite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+
+    val leg = composeCapture(ScreenState(aspects = listOf(unified)))
+    val mig =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(bg, border),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), composite)),
+        )
+      )
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(MATCHED)
+    assertThat(report.findings).hasSize(1)
+  }
+
+  @Test
+  fun composeToComposeDrawableAlternative_twoVsTwoUnchangedStaysOneToOneMatched() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val legBg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val legBorder = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val legComposite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val migBg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val migBorder = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val migComposite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(legBg, legBorder),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), legComposite)),
+        )
+      )
+    val mig =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(migBg, migBorder),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), migComposite)),
+        )
+      )
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(MATCHED)
+    assertThat(report.findings).hasSize(2)
+  }
+
+  @Test
+  fun composeToComposeDrawableAlternative_borderDeletedMutantIsUnmatchedMissing() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val bg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val border = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val composite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val bgOnly = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(bg, border),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), composite)),
+        )
+      )
+    val mig = composeCapture(ScreenState(aspects = listOf(bgOnly)))
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(UNMATCHED)
+    assertThat(
+        report.findings.any { f ->
+          f.checks.any { it.dimension == Finding.MISSING && it.verdict == UNMATCHED }
+        }
+      )
+      .isTrue()
+  }
+
+  @Test
+  fun composeToComposeDrawable_perimeterOnlyMutantOnOneVsOneIsUnmatched() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val withRedBorder = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val withGreenBorder = drawable("c/1", bounds, BLUE_BODY, GREEN_PERIM)
+
+    val leg = composeCapture(ScreenState(aspects = listOf(withRedBorder)))
+    val mig = composeCapture(ScreenState(aspects = listOf(withGreenBorder)))
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(UNMATCHED)
+    val finding = report.findings.single()
+    assertThat(finding.checks.single { it.dimension == ImageDiff.FINGERPRINT }.verdict)
+      .isEqualTo(MATCHED)
+    assertThat(finding.checks.single { it.dimension == ImageDiff.PERIMETER_FINGERPRINT }.verdict)
+      .isEqualTo(UNMATCHED)
+  }
+
+  @Test
+  fun composeToComposeDrawableAlternative_wrongColorAndShiftedBoundsMutantsAreUnmatched() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val bg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val border = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val composite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(bg, border),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), composite)),
+        )
+      )
+
+    // Wrong border color in single unified drawable.
+    val wrongColor =
+      composeCapture(ScreenState(aspects = listOf(drawable("c/1", bounds, BLUE_BODY, GREEN_PERIM))))
+    assertThat(Diff.diff(leg, wrongColor).verdict).isEqualTo(UNMATCHED)
+
+    // Shifted bounds in single unified drawable.
+    val shiftedBounds = PxRect(100f, 0f, 700f, 400f)
+    val shifted =
+      composeCapture(
+        ScreenState(aspects = listOf(drawable("c/1", shiftedBounds, BLUE_BODY, RED_PERIM)))
+      )
+    val shiftedReport = Diff.diff(leg, shifted)
+    assertThat(shiftedReport.verdict).isEqualTo(UNMATCHED)
+    assertThat(
+        shiftedReport.findings.single().checks.any {
+          it.dimension == "left" && it.verdict == UNMATCHED
+        }
+      )
+      .isTrue()
+  }
+
+  @Test
+  fun composeToComposeDrawable_honoredExclusionWithPerimeterFingerprintDoesNotCrash() {
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val excl =
+      ExcludedRegionAspect(
+        NodeId("c/1"),
+        bounds,
+        "excluded",
+        ExcludedRegionAspect.DeclaredBy.MARKER,
+        null,
+        Skip.CONTENT,
+      )
+    val node = CaptureNode(NodeId("c/1"), null, bounds)
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(excl, drawable("c/1", bounds, BLUE_BODY, RED_PERIM)),
+          nodes = listOf(node),
+        )
+      )
+    val mig =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(excl, drawable("c/1", bounds, BLUE_BODY, GREEN_PERIM)),
+          nodes = listOf(node),
+        )
+      )
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(MATCHED)
+  }
+
+  @Test
+  fun composeToComposeDrawableAlternative_duplicateIdenticalDrawablesTrackByIndex() {
+    // Two identical cards on legacy (indices 0,1 and 2,3); migrated consolidates card 2 into a
+    // single unified drawable while leaving card 1 split. Even with identical values/references,
+    // index-based tracking matches card 1 1:1 and card 2 via OR-alternative.
+    val bounds = PxRect(0f, 0f, 600f, 400f)
+    val bg = drawable("c/1", bounds, BLUE_BODY, BLUE_PERIM)
+    val border = drawable("c/1", bounds, RED_BORDER_BODY, RED_PERIM)
+    val composite = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+    val unified = drawable("c/1", bounds, BLUE_BODY, RED_PERIM)
+
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(bg, border, bg, border),
+          drawableAlternatives =
+            listOf(
+              DrawableAlternative(listOf(0, 1), composite),
+              DrawableAlternative(listOf(2, 3), composite),
+            ),
+        )
+      )
+    val mig =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(bg, border, unified),
+          drawableAlternatives = listOf(DrawableAlternative(listOf(0, 1), composite)),
+        )
+      )
+
+    val report = Diff.diff(leg, mig)
+    assertThat(report.verdict).isEqualTo(MATCHED)
+    assertThat(report.findings).hasSize(3)
+  }
+
+  private fun drawable(
+    nodeId: String,
+    bounds: PxRect,
+    bodyHex: String,
+    perimeterHex: String,
+  ): DrawableAspect =
+    DrawableAspect(
+      NodeId(nodeId),
+      bounds,
+      "compose $nodeId",
+      ImageFingerprint(bodyHex),
+      opacity = 1f,
+      perimeterFingerprint = PerimeterFingerprint(perimeterHex),
+    )
+
+  private fun composeCapture(state: ScreenState): CaptureResult =
+    captureWithState(state).copy(comparison = Comparison.COMPOSE_TO_COMPOSE)
+
   private companion object {
     /** The ellipsis that the toolkits draw where they cut a line. */
     const val ELLIPSIS = "\u2026"
@@ -1515,6 +1759,11 @@ class DiffTest {
     val CONDITIONS = TestCaptureConditions.CONDITIONS.copy(timeZone = "UTC", locales = "en-US")
     val STAR = "f000".repeat(18) + "0000".repeat(18)
     val HEART = "0000".repeat(18) + "f000".repeat(18)
+    val BLUE_BODY = "f00f".repeat(36)
+    val RED_BORDER_BODY = "ff00".repeat(6) + "0000".repeat(24) + "ff00".repeat(6)
+    val BLUE_PERIM = "f00f".repeat(24)
+    val RED_PERIM = "ff00".repeat(24)
+    val GREEN_PERIM = "f0f0".repeat(24)
     val CONDITIONS_MATCHED =
       listOf(
         Check(Diff.DENSITY, MATCHED, "2.0", "2.0"),

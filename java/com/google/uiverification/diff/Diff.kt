@@ -23,6 +23,7 @@ import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.CaptureWindow
 import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.ContentDescriptionAspect
+import com.google.uiverification.aspect.DrawableAlternative
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.ImageAspect
@@ -825,23 +826,245 @@ object Diff {
     val legacyDrawables = legacyDrawablesLeft.filterIsInstance<DrawableAspect>()
     val migratedDrawables = migratedDrawablesLeft.filterIsInstance<DrawableAspect>()
     if (composeToCompose) {
-      val drawables =
-        AspectMatcher.matchSimilar(legacyDrawables, migratedDrawables, scope, ImageDiff::similar)
-      for (match in drawables.matches) {
-        findings +=
-          ImageDiff.compare(
-            match.legacy,
-            match.migrated,
-            tolerances,
-            edgeCategory = Category.COMPONENT,
-          )
-      }
-      unpaired(drawables, legacyUnverified, migratedUnverified, findings)
+      compareComposeDrawables(
+        legacyState,
+        migratedState,
+        legacyDrawables,
+        migratedDrawables,
+        legacyUnverified,
+        migratedUnverified,
+        tolerances,
+        scope,
+        findings,
+      )
     } else {
       unpairedDrawables += legacyDrawables
       unpairedDrawables += migratedDrawables
     }
     return findings
+  }
+
+  /**
+   * Pairs and compares Compose-to-Compose drawables in 4 steps so OR-alternative groups
+   * ([ScreenState.drawableAlternatives]) resolve before Round 2 overlap fallback:
+   * 1. Round 1 (similar 1:1, no overlap fallback) on individual drawables.
+   * 2. OR-alternative resolution (legacy N-vs-1, then migrated 1-vs-N) using each eligible
+   *    alternative's composited drawable when all of its [DrawableAlternative.memberIndices] remain
+   *    unpaired after Step 1.
+   * 3. Round 2 (overlap fallback) on any remaining individual drawables.
+   * 4. Unpaired reporting for still-unmatched drawables.
+   */
+  private fun compareComposeDrawables(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
+    legacyDrawables: List<DrawableAspect>,
+    migratedDrawables: List<DrawableAspect>,
+    legacyUnverified: List<UnverifiedAspect>,
+    migratedUnverified: List<UnverifiedAspect>,
+    tolerances: Tolerances,
+    scope: AnchorScope,
+    findings: MutableList<Finding>,
+  ) {
+    val legacyAspectIndices = aspectIndicesOf(legacyState.aspects, legacyDrawables)
+    val migratedAspectIndices = aspectIndicesOf(migratedState.aspects, migratedDrawables)
+    val legacyPosByAspectIndex = HashMap<Int, Int>(legacyAspectIndices.size)
+    for (pos in legacyAspectIndices.indices) {
+      legacyPosByAspectIndex[legacyAspectIndices[pos]] = pos
+    }
+    val migratedPosByAspectIndex = HashMap<Int, Int>(migratedAspectIndices.size)
+    for (pos in migratedAspectIndices.indices) {
+      migratedPosByAspectIndex[migratedAspectIndices[pos]] = pos
+    }
+    val legacyConsumed = BooleanArray(legacyDrawables.size)
+    val migratedConsumed = BooleanArray(migratedDrawables.size)
+
+    // Step 1: Round 1 (similar 1:1, no overlap fallback).
+    val round1 =
+      AspectMatcher.matchSimilar(
+        legacyDrawables,
+        migratedDrawables,
+        scope,
+        ImageDiff::similar,
+        overlapFallback = false,
+      )
+    for (match in round1.matches) {
+      findings +=
+        ImageDiff.compare(
+          match.legacy,
+          match.migrated,
+          tolerances,
+          edgeCategory = Category.COMPONENT,
+        )
+      legacyConsumed[match.legacyIndex] = true
+      migratedConsumed[match.migratedIndex] = true
+    }
+
+    // Step 2a: Legacy OR-alternatives (N-vs-1) against remaining unmatched migrated drawables.
+    val eligibleLegacyAlts =
+      eligibleAlternatives(legacyState.drawableAlternatives, legacyPosByAspectIndex, legacyConsumed)
+    if (eligibleLegacyAlts.isNotEmpty()) {
+      val remMigratedPos = ArrayList<Int>()
+      val remMigrated = ArrayList<DrawableAspect>()
+      for (pos in migratedDrawables.indices) {
+        if (!migratedConsumed[pos]) {
+          remMigratedPos += pos
+          remMigrated += migratedDrawables[pos]
+        }
+      }
+      if (remMigrated.isNotEmpty()) {
+        val composites = ArrayList<DrawableAspect>(eligibleLegacyAlts.size)
+        for (alt in eligibleLegacyAlts) composites += alt.composite
+        val altMatches =
+          AspectMatcher.matchSimilar(
+            composites,
+            remMigrated,
+            scope,
+            ImageDiff::similar,
+            overlapFallback = false,
+          )
+        for (match in altMatches.matches) {
+          val alt = eligibleLegacyAlts[match.legacyIndex]
+          val mPos = remMigratedPos[match.migratedIndex]
+          findings +=
+            ImageDiff.compare(
+              match.legacy,
+              match.migrated,
+              tolerances,
+              edgeCategory = Category.COMPONENT,
+            )
+          for (memberIdx in alt.memberIndices) {
+            legacyConsumed[legacyPosByAspectIndex[memberIdx]!!] = true
+          }
+          migratedConsumed[mPos] = true
+        }
+      }
+    }
+
+    // Step 2b: Migrated OR-alternatives (1-vs-N) against remaining unmatched legacy drawables.
+    val eligibleMigratedAlts =
+      eligibleAlternatives(
+        migratedState.drawableAlternatives,
+        migratedPosByAspectIndex,
+        migratedConsumed,
+      )
+    if (eligibleMigratedAlts.isNotEmpty()) {
+      val remLegacyPos = ArrayList<Int>()
+      val remLegacy = ArrayList<DrawableAspect>()
+      for (pos in legacyDrawables.indices) {
+        if (!legacyConsumed[pos]) {
+          remLegacyPos += pos
+          remLegacy += legacyDrawables[pos]
+        }
+      }
+      if (remLegacy.isNotEmpty()) {
+        val composites = ArrayList<DrawableAspect>(eligibleMigratedAlts.size)
+        for (alt in eligibleMigratedAlts) composites += alt.composite
+        val altMatches =
+          AspectMatcher.matchSimilar(
+            remLegacy,
+            composites,
+            scope,
+            ImageDiff::similar,
+            overlapFallback = false,
+          )
+        for (match in altMatches.matches) {
+          val lPos = remLegacyPos[match.legacyIndex]
+          val alt = eligibleMigratedAlts[match.migratedIndex]
+          findings +=
+            ImageDiff.compare(
+              match.legacy,
+              match.migrated,
+              tolerances,
+              edgeCategory = Category.COMPONENT,
+            )
+          legacyConsumed[lPos] = true
+          for (memberIdx in alt.memberIndices) {
+            migratedConsumed[migratedPosByAspectIndex[memberIdx]!!] = true
+          }
+        }
+      }
+    }
+
+    // Step 3: Round 2 overlap fallback on remaining individual drawables.
+    val remLegacy = ArrayList<DrawableAspect>()
+    for (pos in legacyDrawables.indices) {
+      if (!legacyConsumed[pos]) remLegacy += legacyDrawables[pos]
+    }
+    val remMigrated = ArrayList<DrawableAspect>()
+    for (pos in migratedDrawables.indices) {
+      if (!migratedConsumed[pos]) remMigrated += migratedDrawables[pos]
+    }
+    val round2 =
+      AspectMatcher.matchSimilar(
+        remLegacy,
+        remMigrated,
+        scope,
+        similar = { _, _ -> false },
+        overlapFallback = true,
+      )
+    for (match in round2.matches) {
+      findings +=
+        ImageDiff.compare(
+          match.legacy,
+          match.migrated,
+          tolerances,
+          edgeCategory = Category.COMPONENT,
+        )
+    }
+
+    // Step 4: Unpaired drawables.
+    unpaired(round2, legacyUnverified, migratedUnverified, findings)
+  }
+
+  /**
+   * Maps each drawable in [remaining] (an in-order subsequence of [allAspects]) to its exact index
+   * in [allAspects] by reference, preserving distinct indices even for duplicate equal drawables.
+   */
+  private fun aspectIndicesOf(
+    allAspects: List<Aspect>,
+    remaining: List<DrawableAspect>,
+  ): IntArray {
+    val indices = IntArray(remaining.size)
+    var searchFrom = 0
+    for (k in remaining.indices) {
+      val target = remaining[k]
+      var found = -1
+      for (i in searchFrom until allAspects.size) {
+        if (allAspects[i] === target) {
+          found = i
+          searchFrom = i + 1
+          break
+        }
+      }
+      check(found >= 0) { "Remaining drawable not found in ScreenState.aspects" }
+      indices[k] = found
+    }
+    return indices
+  }
+
+  /**
+   * Returns the alternatives whose every member index is present in [posByAspectIndex] and still
+   * unconsumed in [consumed].
+   */
+  private fun eligibleAlternatives(
+    alternatives: List<DrawableAlternative>,
+    posByAspectIndex: Map<Int, Int>,
+    consumed: BooleanArray,
+  ): List<DrawableAlternative> {
+    if (alternatives.isEmpty()) return emptyList()
+    val eligible = ArrayList<DrawableAlternative>()
+    for (alt in alternatives) {
+      var allAvailable = true
+      for (memberIdx in alt.memberIndices) {
+        val pos = posByAspectIndex[memberIdx]
+        if (pos == null || consumed[pos]) {
+          allAvailable = false
+          break
+        }
+      }
+      if (allAvailable) eligible += alt
+    }
+    return eligible
   }
 
   /**

@@ -713,7 +713,8 @@ object ReportText {
       is HintAspect -> "Hint(${aspect.hint},${aspect.bounds})"
       is TextContentAspect -> "TextContent(${aspect.text},${aspect.bounds})"
       is ImageAspect -> "Image(${aspect.fingerprint.hex},${aspect.bounds})"
-      is DrawableAspect -> "Drawable(${aspect.fingerprint.hex},${aspect.bounds})"
+      is DrawableAspect ->
+        "Drawable(${aspect.fingerprint.hex},${aspect.perimeterFingerprint?.hex},${aspect.bounds})"
       is AffordanceAspect ->
         "Affordance(${aspect.actions},${aspect.enabled},${aspect.checked},${aspect.bounds})"
       is ContentDescriptionAspect -> "Description(${aspect.description},${aspect.bounds})"
