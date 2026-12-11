@@ -98,6 +98,7 @@ object SuggestedTraces {
       }
       is UiAction.Drag -> "UiAction.Drag(${target(a.target)}, ${drag(a.drag)})"
       UiAction.PressBack -> "UiAction.PressBack"
+      is UiAction.Interrupt -> "UiAction.Interrupt(${a.afterMs}L, ${action(a.action)})"
     }
 
   private fun drag(d: DragSpec): String {

@@ -467,6 +467,7 @@ object ScreenshotReport {
         "swipe ${action.direction.name.lowercase(Locale.ROOT)} ${target(action.target)}"
       is UiAction.Drag -> "drag ${target(action.target)} by ${offset(action.drag)}"
       is UiAction.PressBack -> "press Back"
+      is UiAction.Interrupt -> "after ${action.afterMs} ms, ${label(action.action)}"
     }
 
   /** How far [drag] moves: by rows of the list ([DragSpec.dyRows]) or by dp. */

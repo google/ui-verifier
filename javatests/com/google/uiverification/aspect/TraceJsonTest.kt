@@ -127,6 +127,11 @@ class TraceJsonTest {
         ),
         StepCapture(action = UiAction.PressBack, resolution = TargetResolution.RESOLVED),
         StepCapture(action = UiAction.PressBack, resolution = TargetResolution.NOT_RUN),
+        StepCapture(
+          action = UiAction.Interrupt(120L, UiAction.Click(UiTarget(text = "Toggle"))),
+          resolution = TargetResolution.RESOLVED,
+          settled = capture,
+        ),
       )
     val trace =
       TraceCapture(
@@ -140,6 +145,19 @@ class TraceJsonTest {
     val json = TraceJson.write(trace)
 
     assertThat(TraceJson.read(json)).isEqualTo(trace)
+  }
+
+  @Test
+  fun interruptRejectsInvalidDelayAndNesting() {
+    assertThrows(IllegalArgumentException::class.java) {
+      UiAction.Interrupt(-1L, UiAction.PressBack)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      UiAction.Interrupt(UiAction.Interrupt.MAX_AFTER_MS + 1L, UiAction.PressBack)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      UiAction.Interrupt(10L, UiAction.Interrupt(10L, UiAction.PressBack))
+    }
   }
 
   @Test
