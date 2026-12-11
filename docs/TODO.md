@@ -150,6 +150,108 @@ cataloged in
     explicitly documented limitation under R2/R5) and validate zero false
     alarms on `ImageToolbox` and `Home Assistant` screens.
 
+### Support OR-alternative drawable groups with per-candidate ink boxes
+
+*   **Motivation.** `ComposeImageCapture` currently emits one `DrawableAspect`
+    per non-measuring `DrawModifierNode`. Consolidating
+    `Modifier.background(bg, shape).border(1.dp, stroke, shape)` (2 draw nodes)
+    into a single `Modifier.drawWithCache { onDrawBehind { ... } }` (1 draw
+    node) produces identical pixels yet fails Compose-to-Compose diffing with
+    `UNMATCHED missing`. Always merging every draw node on a `LayoutNode` is
+    unsafe: it dilutes small `drawBehind` badges into a large background's 6×6
+    fingerprint, loses `drawContent()` foreground/background z-order, and lets
+    `RippleNode` or a failing draw node contaminate a valid background.
+*   **Proposed design: OR-alternative groups (`{ "or": [...] }`).** Instead of
+    forcing either 1:1 or always-merged matching, allow a capture to emit an
+    OR group of alternative representations (for example
+    `[ [bg, border], [composite(bg + border)] ]`), where **each candidate keeps
+    its own ink box, fingerprint, and style info** (bounds, opacity, and
+    optional perimeter fingerprint). Diffing succeeds if any compatible pair of
+    branches matches, preserving 1:1 matching when both sides keep the same
+    structure while accepting equivalent consolidations/splits.
+*   **Guarding against false negatives (dilution) without compiler analysis.**
+    Because OR is strictly more permissive, a mutant that deletes
+    `.border(1.dp, stroke)` or a small `16.dp` `drawBehind` badge could falsely
+    match a diluted 6×6 4-bit composite branch. Prevent this purely at the
+    observation level (preserving P1/R4):
+    1.  **Ink-box overlap gate**: only form a composited OR candidate from draw
+        nodes whose individual ink boxes strongly overlap (for example, an
+        IoU threshold such as 0.8 as an initial hypothesis), so a small corner
+        badge is never absorbed into a large background. The exact IoU
+        threshold must be determined empirically via R1/R2 experiments across
+        real-world pairs and mutants rather than chosen by guesswork.
+    2.  **Perimeter/edge-band fingerprint on composited branches**: in
+        Compose-to-Compose (same Skia renderer on both sides), attach a compact
+        outer-ring perimeter fingerprint (for example, a 2 dp band as an
+        initial hypothesis) to composited candidates so deleting a `1.dp`
+        border causes a large quantized difference and is caught as
+        `UNMATCHED`. The exact ring width and quantization/tolerance must
+        likewise be determined experimentally across densities and border
+        widths (R1/R2).
+*   **Avoiding combinatorial explosion ($2^{N-1}$ partitions for $N$ chained draw
+    modifiers).**
+    1.  **Tight grouping scope**: group only consecutive static `onDrawBehind`
+        draw nodes that share the exact same `coordinates` (no intervening
+        `padding`/`offset`/`clip` `LayoutModifierNode`), excluding `RippleNode`
+        and `drawWithContent` foreground overlays. In real apps (`ImageToolbox`,
+        `Home Assistant`), this keeps $N \le 2$ (occasionally 3) on almost
+        every node.
+    2.  **`1-or-N` default ($O(1)$ capture cost)**: emit only two branches —
+        all $N$ individual drawables OR the single full composite of all $N$ —
+        adding at most 1 extra draw pass per multi-draw node (respecting
+        [overview.md R5]).
+    3.  **Optional contiguous-interval table ($O(N^2)$) if partial merges
+        matter** (e.g., 3 modifiers → `2 + 1`): because painter's algorithm is
+        order-sensitive, only contiguous intervals $[i..j]$ are valid
+        ($N(N-1)/2$ composites, i.e., 3 for $N=3$; fall back to `1-or-N` for
+        $N > 4$), matched by interval partitioning at diff time rather than
+        enumerating $2^{N-1}$ trees in JSON.
+*   **Additional problems and limitations that OR can unlock** (beyond
+    `background + border` ↔ `drawWithCache`):
+    1.  **`docs/issues.md` #1 (Multi-modifier consolidation/splitting)** —
+        directly solved for same-coordinate chains (`background + border` ↔
+        `drawWithCache`, and stacked `background` modifiers).
+    2.  **`docs/issues.md` #2 (Thin `1.dp` borders under 6×6 4-bit
+        fingerprints)** — directly solved when composited branches include a
+        perimeter/edge-band fingerprint.
+    3.  **`docs/issues.md` #5 (Unmerged `SemanticsAspect` splitting across
+        extracted child composables)** — *conceptually extensible*: if the OR
+        mechanism is generalized beyond drawables later, a parent + extracted
+        child whose merged semantics are identical could be modeled as an OR
+        between unmerged vs. merged semantics.
+    4.  **[limitation.md: One drawable that draws several images](limitation.md#one-drawable-that-draws-several-images)**
+        (e.g., `RatingBar`'s single progress drawable vs. a Compose `Row` of 5
+        `Icon` stars, or View `LayerDrawable` / XML `<shape>` vs. Compose
+        stacked draw modifiers) — an OR group offering `[Icon_1..Icon_5]` OR
+        `[composited Row ink]` enables pairing multi-node Compose drawings with
+        a single View drawable.
+    5.  **[TODO: Tolerate a one-pixel difference of a small image's ink box](#tolerate-a-one-pixel-difference-of-a-small-images-ink-box)**
+        ([limitation.md](limitation.md#a-one-pixel-difference-of-a-small-icons-ink-box))
+        — the "own box OR 1 px-padded union box" rule fits directly into the
+        same per-candidate ink-box OR schema instead of ad-hoc side fields.
+    6.  **[limitation.md: Translucent colors are compared as set](limitation.md#translucent-colors-are-compared-as-set)**
+        (partial) — stacked translucent backgrounds (`background(A).background(B)`
+        vs. pre-blended `background(composite(A, B))`) naturally match via the
+        composited branch.
+    7.  **Material 3 `Surface` / `Card` vs. `Box(Modifier.background().border())`**
+        — reduces structural chrome false positives when the rendered pixels
+        are identical.
+*   **Required R1 experimental validation.** None of the gains above may be
+    assumed from design alone ([overview.md R1], [R2], [R5]). Before enabling
+    OR in production, every claimed case must be backed by real-rendering
+    experiments proving:
+    1.  **Matched pairs**: `background + border` ↔ `drawWithCache`, stacked
+        translucent backgrounds, `RatingBar` ↔ 5 `Icon` stars, and 1 px icon
+        ink-box edge shifts all report `MATCHED`.
+    2.  **Mutants**: deleting `.border(1.dp, stroke)`, changing border color or
+        corner radius, deleting a small `16.dp` `drawBehind` badge, changing
+        star count (4 vs. 5), or moving `onDrawBehind` to a foreground
+        `drawWithContent` overlay all report `UNMATCHED` (zero dilution false
+        negatives).
+    3.  **Budget (R5)**: measure Compose-side capture latency and JSON size
+        overhead on real OSS screens (`ImageToolbox`, `Home Assistant`) to
+        confirm `1-or-N` stays within the performance budget.
+
 ### Turn real View animations on by default
 
 *   `-Dui_verification.real_view_animations=true` runs legacy View animations
