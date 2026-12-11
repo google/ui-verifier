@@ -49,6 +49,8 @@ jobs:
             tasks: ":marker-view:check :marker:check"
           - name: capture
             tasks: ":capture:check"
+          - name: capture-compose-1.13
+            tasks: ":capture:check -Pui_verification.compose_version=1.13.1 -Pui_verification.compose_material3_version=1.5.0"
           - name: capture-libs
             tasks: ":capture-coil:check :capture-glide:check"
           - name: testkit
