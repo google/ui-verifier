@@ -318,5 +318,8 @@ tasks.register('uiVerifierReport', JavaExec) {
   arbitrary angles have partial support. Expect `UNOBSERVABLE` / report-only findings there.
 - Robolectric differences: a `WebView` is laid out at 0×0. Activities started with
   `startActivity` are recorded, not opened. Results from `ActivityResultLauncher` are not
-  delivered unless your fake does it.
+  delivered unless your fake does it. Real Android soft-keyboard (`InputMethodManager`)
+  `adjustResize` focus-loss cycles (e.g. `OutlinedTextField` inside `ViewPager2` or
+  `BottomSheetDialogFragment`) are not simulated by Robolectric; run a quick device/emulator
+  focus smoke check when migrating editable text fields inside those hosts.
 - No per-trace filter property: speed up with profile subsets, sharding, or hand traces.

@@ -354,6 +354,18 @@ override fun migrationTargets(activity: Activity): List<View> {
 For a dialog migration, keep the `DialogFragment` shell and return a `ComposeView` from
 `onCreateView`.
 
+**Host fidelity & constrained-height / dark-theme checks:**
+- When migrating a child Fragment reused inside a `ViewPager2` or `BottomSheetDialogFragment`,
+  prefer hosting it inside its real parent host rather than only a standalone `MATCH_PARENT`
+  `FragmentActivity`. Where a standalone host is unavoidable, use
+  `ConstrainedHeightHost.install(activity, maxHeightDp = ...)` in `onLaunched` so `AT_MOST` /
+  `WRAP_CONTENT` sizing (e.g. catching `Modifier.fillMaxSize()` clipping) is exercised.
+- Prefer `override fun profiles() = DisplayProfile.STANDARD_WITH_DARK` (and override
+  `onProfileSetup(profile)` for app-specific custom themes like pure-black themes) so light and
+  dark themes are verified together.
+- Do not wrap a transparent legacy Fragment root in an opaque `Surface(color = ...)` or
+  `Modifier.background(...)`; the diff flags this as `root background: transparent -> opaque`.
+
 ### 2.5 `migrationTargets(activity)` and the migration gate
 
 How the gate works:

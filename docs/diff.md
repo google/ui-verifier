@@ -97,7 +97,7 @@ the kind of aspect or fact it compares, never from a class name:
 | Category        | Checks                                                                                                                                                                                                          |
 | :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `BEHAVIOR`      | trace steps: target resolution, step execution, exceptions, side effects (intents, finish/result, toasts), state probes, connections, trace and step alignment                                                  |
-| `COMPONENT`     | missing and unexpected aspects, the characters of a text, an image's fingerprint, toggle state, enabled and focused state, unverified areas, `list` and `list order`, screen checks (probe, capture conditions) |
+| `COMPONENT`     | missing and unexpected aspects, the characters of a text, an image's fingerprint, toggle state, enabled and focused state, unverified areas, `list` and `list order`, `root background` (opaque root fill added over a transparent legacy root), screen checks (probe, capture conditions) |
 | `STYLE`         | text positions, baselines, line count, color, font size, weight, slant, style runs, the vertical and horizontal position rules of text, and image bounds                                                        |
 | `ACCESSIBILITY` | focus stops (label, role, state, enabled, actions, heading, live region, editable field name/value/password/error, focus grouping, virtual nodes); touch targets are report-only                                |
 | `TEST_SELECTOR` | test-selector presence, ambiguity, and placement                                                                                                                                                                |
@@ -846,9 +846,26 @@ images are paired with images:
     rather than a missing and an unexpected image.
 2.  The images still unpaired are missing or unexpected, or
     unverified next to an unobserved node, as before.
-3.  In a migration, the drawables still unpaired are listed in
-    `DiffReport.unpairedDrawables` (and `probedUnpairedDrawables` for state B)
-    for debugging. They do not change the verdict or the counts.
+3.  In a migration, the drawables still unpaired are checked for an unexpected
+    opaque root fill (`Diff.ROOT_BACKGROUND`, `Category.COMPONENT`): when a
+    legacy root (each migrated root in `GateFacts.roots`, checking strict
+    descendants of each host container so neither ancestor window backgrounds
+    such as `DecorView` nor the host container's own background masks an opaque
+    fill added inside it, or the primary capture root when no gate facts are
+    present; secondary popup/tooltip windows in `GateFacts.windows` are
+    excluded because View framework popups such as `TooltipPopup` use inset
+    frames while Compose popups such as `PlainTooltip` wrap tightly around an
+    opaque `Surface`) has no opaque drawable covering it, and the migrated
+    root's subtree has an unpaired opaque drawable (opaque interior in
+    `ImageFingerprint.isOpaqueInterior()`, node opacity at least 0.95) covering
+    at least 95% of the root's area, the diff emits an `UNMATCHED` `root
+    background` finding (`transparent -> opaque`). This catches Compose
+    migrations that wrap a transparent legacy fragment root in an opaque
+    `Surface(color = ...)` or `Modifier.background(...)`, which overrides host
+    `BottomSheetDialogFragment` or custom theme window backgrounds. The
+    remaining unpaired drawables are listed in `DiffReport.unpairedDrawables`
+    (and `probedUnpairedDrawables` for state B) for debugging and do not change
+    the verdict or the counts.
 4.  In a Compose-to-Compose comparison (see
     [Compose-to-Compose comparisons](#compose-to-compose-comparisons)), the
     drawables still left over are paired and compared by `ImageDiff` with their

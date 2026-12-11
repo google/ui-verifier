@@ -32,6 +32,10 @@ class ArticleSeam : VerifierSeam() {
 
 *   `seed()` (required): puts the app's data in the screen's start state; it
     runs before each launch.
+*   `onProfileSetup(profile)`: runs right after `seed()` and before
+    `launchIntent(context)` for each display profile; nothing by default. Use
+    it to configure app-specific theme preferences (for example, dark or
+    pure-black themes) per profile.
 *   `launchIntent(context)` (required): the intent that opens the screen's
     activity.
 *   `onLaunched(activity)`: runs after each launch, before the screen is
@@ -67,7 +71,11 @@ class ArticleSeam : VerifierSeam() {
     ([diff: Declared exclusions](diff.md#declared-exclusions)).
 *   `imageCandidates()`: drawables that images are named after in reports.
 *   `profiles()`: the display profiles to capture under, by default
-    `DisplayProfile.STANDARD`.
+    `DisplayProfile.STANDARD` (`phone_compact`, `phone_tall`, `tablet`). Use
+    `DisplayProfile.STANDARD_WITH_DARK` (which adds
+    `DisplayProfile.PHONE_COMPACT_DARK` with `UI_MODE_NIGHT_YES`) or custom
+    `DisplayProfile` instances (paired with `onProfileSetup(profile)`) to
+    verify dark and custom app themes.
 *   `adapters()`: capture adapters of libraries, by default
     `MaterialAdapters.ALL`.
 *   `timeZone()` and `locale()`: the default time zone and the locale of the

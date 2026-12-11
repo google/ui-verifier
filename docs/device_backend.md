@@ -19,8 +19,12 @@ opt-in second mode, not a replacement:
     (virtual clock; a rerun gives zero findings), fast (about a minute per
     screen with three profiles), no device.
 *   **Device (opt-in):** periodic or pre-release runs of the same seams on an
-    emulator, to find where a Robolectric capture differs from a device. Its
-    findings are a fidelity report first; they decide only after the
+    emulator, to find where a Robolectric capture differs from a device — in
+    particular real `InputMethodManager` / `adjustResize` focus-loss cycles
+    when tapping Compose text fields (`OutlinedTextField`) inside a
+    `ViewPager2` or `BottomSheetDialogFragment`
+    ([limitation.md](limitation.md#soft-keyboard-ime-and-focus-handoff-inside-viewpager2-and-bottomsheet)).
+    Its findings are a fidelity report first; they decide only after the
     differences between the backends are measured.
 
 The determinism that the virtual clock gives is the oracle's main advantage
