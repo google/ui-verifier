@@ -109,64 +109,40 @@ is done).
 
 ### Graduate animation equivalence from prototype to full corner-case coverage
 
-Frame sampling, `FrameDiff`, `settleDurationMs`, and step-start alignment are
-the initial prototype for motion verification, and currently cover only a small
-subset of real-world Compose animations. The next milestone is to systematically
-verify and harden animation equivalence across all 58 animation categories
-cataloged in
-[regression_motion.md: Animation verification taxonomy](regression_motion.md#animation-verification-taxonomy-target-coverage)
-(every official Jetpack Compose animation API plus animations observed in
-`ImageToolbox`, `Home Assistant`, `Trail Sense`, and `Wikipedia`).
+Frame sampling, `FrameDiff`, `settleDurationMs`, step-start alignment,
+`UiAction.Interrupt`, uniform text scaling, and 2D-rotated drawable/image
+rasterization are implemented and verified by `MotionEndToEndTest` and
+`AnimationCornerCaseExperimentTest` (22 R1 tests covering `spring` bounce vs.
+regression jumps, `AnimatedContent`, `Crossfade`, `animateContentSize`,
+`updateTransition`, `SeekableTransitionState`, `LazyColumn` + `animateItem`,
+`repeatable`, `snap`, `HorizontalPager`, `SwipeToDismissBox`, `Canvas`
+`drawArc`, `graphicsLayer` scale/rotationZ, repeated/dynamic `FrameDiff`
+trajectories, mixed finite + continuous animations, and mid-flight
+interruption/retargeting).
 
-*   **Key corner cases to design and verify with R1 experiments:**
-    1.  **Under-damped `spring` overshoot vs. regression jumps**: distinguish
-        intentional spring bounce from unintended backward-jump regressions when
-        `slackPx = 0`.
-    2.  **Mid-flight interruption & retargeting**: support dispatching a second
-        action while an earlier animation is still in progress (before settle)
-        and comparing the retargeted trajectory.
-    3.  **Rotated and 3D-transformed animations** (`rotationZ`, `rotationX/Y`,
-        `scaleX/Y`): avoid false `UNVERIFIED` drops on smoothly rotating
-        drawables/images (e.g., compass needles, spinners, image rotation
-        handles).
-    4.  **Draw-phase and `Canvas` / `AnimatedImageVector` motion**: determine
-        which pixel-only animations (shimmers, custom switches, progress arcs,
-        `AnimatedVectorDrawable`) are verifiable via `DrawableAspect`
-        fingerprints vs. require a documented limitation or targeted formula
-        (R2, R5).
-    5.  **Mixed finite + continuous animations on one screen and step-start
-        virtual-clock alignment**:
-        *   *Problem*: A finite transition (e.g., `ModalBottomSheet` enter or
-            `AnimatedVisibility`) running alongside an indeterminate
-            `CircularProgressIndicator` or `LaunchedEffect` loop can freeze
-            mid-transition under `settleDurationMs`. Separately, advancing the
-            virtual clock to a fixed period (`stepPeriodMs = 10_000L`) between
-            steps expires Material 3 `Snackbar`s (`Short` = 4 s, `Long` = 10 s),
-            tooltips, `delay()` timers, and `DelayedOnsets` (`FLOW_LIMIT_MS =
-            1000L`), which is why `stepPeriodMs` currently defaults to `0L`
-            (opt-in). Even when opted in, if one side's step takes 9.9 s and
-            the other takes 10.1 s, `(elapsed / periodMs + 1) * periodMs`
-            snaps them into different slots (10 s vs. 20 s).
-        *   *How to solve once animation synchronization is ready*: Replace the
-            blind 10 s jump with clock alignment that activates only for active
-            continuous/infinite animations (or rebases only the animation's
-            phase clock without firing unrelated finite timers) and avoids
-            slot-boundary splits.
-        *   *R1 experiment*: Multi-step trace where Step 0 opens a 4 s
-            Material 3 `Snackbar` while an infinite `rememberInfiniteTransition`
-            runs and Step 1 clicks `"Undo"` (must `MATCHED` even when Step 0
-            settles faster on one side); mutant that changes the infinite
-            animation's period or drops `"Undo"` (must `UNMATCHED`).
-    6.  **`SharedTransitionLayout`, `LookaheadScope`, `LazyItemScope.animateItem`,
-        `HorizontalPager`, and `SeekableTransitionState`**: build small
-        isolated experiments and end-to-end pairs + mutants for each.
-    7.  **Repeated / dynamic element identity in `FrameDiff`**: pair moving
-        trajectories robustly when items enter, exit, reorder, or change their
-        `contentDescription` mid-animation.
-*   **What to check.** For every category in the taxonomy, add a real-rendering
-    R1 verification test (equivalent pair `MATCHED` + mutant `UNMATCHED` or
-    explicitly documented limitation under R2/R5) and validate zero false
-    alarms on `ImageToolbox` and `Home Assistant` screens.
+*   **Remaining open items:**
+    1.  **Animation-phase rebasing for `stepPeriodMs` without expiring timers**:
+        *   *Problem*: Advancing the virtual clock to a fixed period
+            (`stepPeriodMs = 10_000L`) between steps expires Material 3
+            `Snackbar`s (`Short` = 4 s, `Long` = 10 s), tooltips, `delay()`
+            timers, and `DelayedOnsets` (`FLOW_LIMIT_MS = 1000L`), so
+            `stepPeriodMs` stays opt-in (`0L` default). Even when opted in, if
+            one side's step takes 9.9 s and the other takes 10.1 s,
+            `(elapsed / periodMs + 1) * periodMs` snaps them into different
+            slots (10 s vs. 20 s).
+        *   *How to solve*: Replace the fixed 10 s jump with phase alignment
+            that activates only for active continuous/infinite animations
+            without firing unrelated finite timers.
+    2.  **`LookaheadScope` + `Modifier.animateBounds` / `SharedTransitionLayout`**:
+        `Modifier.animateBounds` implements both `LayoutModifierNode` and
+        `DrawModifierNode` without drawing its own pixels, so
+        `ComposeImageCapture` currently classifies it as an empty image node
+        (`UnverifiedAspect`). Needs a clean way (without class-name hacks, R4)
+        to distinguish `Painter`-based image nodes from layout+draw wrappers.
+    3.  **3D perspective (`rotationX`/`rotationY`), RenderThread ripples, and
+        `AnimatedImageVector` / Lottie**: 3D perspective text stays `UNVERIFIED`;
+        RenderThread-only ripples stay out of scope; vector/Lottie frames need
+        dedicated R1 experiments when evaluation tasks require them.
 
 ### Support OR-alternative drawable groups with per-candidate ink boxes
 
