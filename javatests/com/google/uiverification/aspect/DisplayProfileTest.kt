@@ -29,11 +29,25 @@ class DisplayProfileTest {
   fun standardProfiles_haveTheirQualifiers() {
     assertThat(DisplayProfile.PHONE_COMPACT.qualifiers)
       .isEqualTo(DisplayProfile.PHONE_COMPACT_QUALIFIERS)
+    assertThat(DisplayProfile.PHONE_COMPACT_DARK.qualifiers)
+      .isEqualTo(DisplayProfile.PHONE_COMPACT_DARK_QUALIFIERS)
     assertThat(DisplayProfile.PHONE_TALL.qualifiers).isEqualTo(DisplayProfile.PHONE_TALL_QUALIFIERS)
     assertThat(DisplayProfile.TABLET.qualifiers).isEqualTo(DisplayProfile.TABLET_QUALIFIERS)
     assertThat(DisplayProfile.STANDARD.map { it.name })
       .containsExactly("phone_compact", "phone_tall", "tablet")
       .inOrder()
+    assertThat(DisplayProfile.STANDARD_WITH_DARK.map { it.name })
+      .containsExactly("phone_compact", "phone_compact_dark", "phone_tall", "tablet")
+      .inOrder()
+  }
+
+  @Test
+  fun phoneCompactDark_matchesNightCapturesOnly() {
+    val dark = DisplayProfile.PHONE_COMPACT_DARK
+
+    assertThat(dark.night).isTrue()
+    assertThat(dark.matches(capture(2f, 360, 640, night = false))).isFalse()
+    assertThat(dark.matches(capture(2f, 360, 640, night = true))).isTrue()
   }
 
   @Test

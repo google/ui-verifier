@@ -105,6 +105,9 @@ data class DisplayProfile(
     /** The qualifiers of [PHONE_COMPACT], as a constant for annotations. */
     const val PHONE_COMPACT_QUALIFIERS = "w360dp-h640dp-xhdpi"
 
+    /** The qualifiers of [PHONE_COMPACT_DARK], as a constant for annotations. */
+    const val PHONE_COMPACT_DARK_QUALIFIERS = "w360dp-h640dp-night-xhdpi"
+
     /** The qualifiers of [PHONE_TALL], as a constant for annotations. */
     const val PHONE_TALL_QUALIFIERS = "w360dp-h960dp-xhdpi"
 
@@ -113,6 +116,9 @@ data class DisplayProfile(
 
     /** A small phone: little room on both axes. */
     val PHONE_COMPACT = DisplayProfile("phone_compact", 360, 640, "xhdpi")
+
+    /** A small phone in dark mode (`Configuration.UI_MODE_NIGHT_YES`). */
+    val PHONE_COMPACT_DARK = DisplayProfile("phone_compact_dark", 360, 640, "xhdpi", night = true)
 
     /**
      * A tall phone: the width and density of [PHONE_COMPACT] with half again the height, so that
@@ -136,5 +142,9 @@ data class DisplayProfile(
 
     /** The standard profiles, in report order. */
     val STANDARD: List<DisplayProfile> = listOf(PHONE_COMPACT, PHONE_TALL, TABLET)
+
+    /** The standard profiles plus dark mode, in report order. */
+    val STANDARD_WITH_DARK: List<DisplayProfile> =
+      listOf(PHONE_COMPACT, PHONE_COMPACT_DARK, PHONE_TALL, TABLET)
   }
 }

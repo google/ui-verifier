@@ -198,6 +198,13 @@ abstract class VerifierSeam {
   /** Puts the app's data in the state the screen opens with: database rows, preferences. */
   abstract fun seed()
 
+  /**
+   * Configures app-specific state for [profile] (for example, an app theme preference such as dark
+   * or pure-black theme) before each launch under that profile; runs on the main thread right after
+   * [seed] and before [launchIntent]. Nothing by default.
+   */
+  open fun onProfileSetup(profile: DisplayProfile) {}
+
   /** The intent that opens the activity of the screen. */
   abstract fun launchIntent(context: Context): Intent
 
