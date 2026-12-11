@@ -233,6 +233,12 @@ object Diff {
   const val WINDOWS = "windows"
 
   /**
+   * The check of an opaque background painted over a migrated root whose legacy root was
+   * transparent (had no opaque fill covering it).
+   */
+  const val ROOT_BACKGROUND = "root background"
+
+  /**
    * Compares [legacy] with [migrated].
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
@@ -838,10 +844,240 @@ object Diff {
         findings,
       )
     } else {
+      val reportedRootDrawables =
+        compareRootBackgrounds(
+          legacyState,
+          migratedState,
+          legacy.filterIsInstance<DrawableAspect>(),
+          migrated.filterIsInstance<DrawableAspect>(),
+          migratedDrawables,
+          findings,
+        )
       unpairedDrawables += legacyDrawables
-      unpairedDrawables += migratedDrawables
+      for (drawable in migratedDrawables) {
+        if (drawable !in reportedRootDrawables) unpairedDrawables += drawable
+      }
     }
     return findings
+  }
+
+  private class RootBackgroundTarget(
+    val migratedRootId: NodeId,
+    val migratedBounds: PxRect,
+    val legacyRootId: NodeId?,
+    val legacyBounds: PxRect,
+    val excludeContainer: Boolean,
+  )
+
+  /**
+   * Detects when a legacy root has no opaque background covering it, while the migrated root paints
+   * an opaque fill (such as `Surface(color = ...)` or `Modifier.background(...)`) covering the root
+   * bounds. Such an opaque fill overrides host window or container backgrounds (for example a
+   * `BottomSheetDialogFragment` surface or a custom black theme).
+   *
+   * Uses `GateFacts.roots` when the migrated capture provides them (checking strict descendants of
+   * each host container so the host container's own opaque background, such as
+   * `design_bottom_sheet` or `ConstrainedHeightHost`, does not mask an opaque fill added inside it;
+   * also supporting asymmetric captures where only the migrated side has gate facts or where a
+   * legacy baseline predates `GateRoot.nodeId`), and otherwise falls back to the primary capture
+   * root node. Secondary windows (`GateFacts.windows`, such as tooltips and popups) are excluded
+   * because View framework popups (e.g. `TooltipPopup`) use inset/translucent window frames whereas
+   * Compose popups (e.g. Material 3 `PlainTooltip`) wrap tightly around an opaque `Surface`.
+   * Returns the migrated drawables reported as findings.
+   */
+  private fun compareRootBackgrounds(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
+    allLegacyDrawables: List<DrawableAspect>,
+    allMigratedDrawables: List<DrawableAspect>,
+    unpairedMigratedDrawables: List<DrawableAspect>,
+    findings: MutableList<Finding>,
+  ): Set<DrawableAspect> {
+    val reported = Collections.newSetFromMap(IdentityHashMap<DrawableAspect, Boolean>())
+    if (unpairedMigratedDrawables.isEmpty()) return reported
+    val legacyGate = legacyState.gate
+    val migratedGate = migratedState.gate
+    val targets = ArrayList<RootBackgroundTarget>()
+    if (migratedGate != null) {
+      for ((i, mRoot) in migratedGate.roots.withIndex()) {
+        val mId = mRoot.nodeId ?: continue
+        val mBounds = mRoot.bounds ?: continue
+        if (area(mBounds) <= 0f) continue
+        val lRoot = legacyGate?.roots?.getOrNull(i)
+        val lBounds = lRoot?.bounds ?: mBounds
+        if (area(lBounds) <= 0f) continue
+        targets +=
+          RootBackgroundTarget(mId, mBounds, lRoot?.nodeId, lBounds, excludeContainer = true)
+      }
+    } else if (legacyGate == null) {
+      val lRoot = legacyState.nodes.firstOrNull { it.parentId == null }
+      val mRoot = migratedState.nodes.firstOrNull { it.parentId == null }
+      if (lRoot != null && mRoot != null && area(lRoot.bounds) > 0f && area(mRoot.bounds) > 0f) {
+        targets +=
+          RootBackgroundTarget(
+            mRoot.id,
+            mRoot.bounds,
+            lRoot.id,
+            lRoot.bounds,
+            excludeContainer = false,
+          )
+      }
+    }
+    if (targets.isEmpty()) return reported
+    val legacyChildren = childrenByParent(legacyState.nodes)
+    val migratedChildren = childrenByParent(migratedState.nodes)
+    val legacyNodeById = HashMap<NodeId, CaptureNode>()
+    for (node in legacyState.nodes) legacyNodeById[node.id] = node
+    val migratedNodeById = HashMap<NodeId, CaptureNode>()
+    for (node in migratedState.nodes) migratedNodeById[node.id] = node
+    for (target in targets) {
+      val includeRoot = !target.excludeContainer
+      val legacyHasOpaque =
+        if (target.legacyRootId != null) {
+          val legacySubtree = subtreeIds(target.legacyRootId, legacyChildren, includeRoot)
+          var opaqueInSubtree = false
+          for (drawable in allLegacyDrawables) {
+            if (
+              drawable.nodeId in legacySubtree && isOpaqueRootFill(drawable, target.legacyBounds)
+            ) {
+              opaqueInSubtree = true
+              break
+            }
+          }
+          if (opaqueInSubtree) {
+            true
+          } else if (target.excludeContainer) {
+            // If the legacy root View itself was opaque (e.g. migrationTargets pointed to the
+            // Fragment's root View rather than a shared host container) and the migrated root View
+            // (ComposeView) is not opaque on itself, the legacy root was opaque.
+            val legacyContainerOpaque =
+              hasOpaqueOnNode(allLegacyDrawables, target.legacyRootId, target.legacyBounds)
+            val migratedContainerOpaque =
+              hasOpaqueOnNode(allMigratedDrawables, target.migratedRootId, target.migratedBounds)
+            legacyContainerOpaque && !migratedContainerOpaque
+          } else {
+            false
+          }
+        } else {
+          // Asymmetric capture (legacy.gate == null) or pre-nodeId legacy baseline: match against
+          // legacy drawables while excluding top-level window roots (e.g. DecorView) and strictly
+          // larger ancestor containers when the migrated root is nested inside a window.
+          val migratedIsNested = migratedNodeById[target.migratedRootId]?.parentId != null
+          hasOpaqueLegacyFallback(
+            allLegacyDrawables,
+            legacyNodeById,
+            target.legacyBounds,
+            excludeWindowRootsAndLargerContainers = migratedIsNested,
+          )
+        }
+      if (legacyHasOpaque) continue
+      val migratedSubtree = subtreeIds(target.migratedRootId, migratedChildren, includeRoot)
+      for (drawable in unpairedMigratedDrawables) {
+        if (drawable in reported) continue
+        if (
+          drawable.nodeId in migratedSubtree && isOpaqueRootFill(drawable, target.migratedBounds)
+        ) {
+          reported += drawable
+          findings +=
+            Finding(
+              legacy = null,
+              migrated = drawable,
+              checks =
+                listOf(
+                  Check(
+                    ROOT_BACKGROUND,
+                    Verdict.UNMATCHED,
+                    "transparent",
+                    "opaque",
+                    Category.COMPONENT,
+                  )
+                ),
+            )
+          break
+        }
+      }
+    }
+    return reported
+  }
+
+  private fun hasOpaqueOnNode(
+    drawables: List<DrawableAspect>,
+    nodeId: NodeId,
+    bounds: PxRect,
+  ): Boolean {
+    for (drawable in drawables) {
+      if (drawable.nodeId == nodeId && isOpaqueRootFill(drawable, bounds)) return true
+    }
+    return false
+  }
+
+  private fun hasOpaqueLegacyFallback(
+    allLegacyDrawables: List<DrawableAspect>,
+    legacyNodeById: Map<NodeId, CaptureNode>,
+    targetBounds: PxRect,
+    excludeWindowRootsAndLargerContainers: Boolean,
+  ): Boolean {
+    val targetArea = area(targetBounds)
+    for (drawable in allLegacyDrawables) {
+      if (!isOpaqueRootFill(drawable, targetBounds)) continue
+      if (excludeWindowRootsAndLargerContainers) {
+        val node = legacyNodeById[drawable.nodeId]
+        if (node != null) {
+          if (node.parentId == null) continue
+          val nodeArea = area(node.bounds)
+          if (
+            nodeArea > targetArea &&
+              node.bounds.overlapArea(targetBounds) / targetArea >= ROOT_BACKGROUND_COVERAGE
+          ) {
+            continue
+          }
+        }
+      }
+      return true
+    }
+    return false
+  }
+
+  private fun childrenByParent(nodes: List<CaptureNode>): Map<NodeId, List<NodeId>> {
+    val map = HashMap<NodeId, MutableList<NodeId>>()
+    for (node in nodes) {
+      val parent = node.parentId ?: continue
+      map.getOrPut(parent) { ArrayList() }.add(node.id)
+    }
+    return map
+  }
+
+  private fun subtreeIds(
+    root: NodeId,
+    children: Map<NodeId, List<NodeId>>,
+    includeRoot: Boolean = true,
+  ): Set<NodeId> {
+    val ids = HashSet<NodeId>()
+    val stack = ArrayDeque<NodeId>()
+    if (includeRoot) {
+      stack.addLast(root)
+    } else {
+      val rootChildren = children[root]
+      if (rootChildren != null) {
+        for (child in rootChildren) stack.addLast(child)
+      }
+    }
+    while (stack.isNotEmpty()) {
+      val id = stack.removeLast()
+      if (!ids.add(id)) continue
+      val childIds = children[id] ?: continue
+      for (child in childIds) stack.addLast(child)
+    }
+    return ids
+  }
+
+  private fun isOpaqueRootFill(drawable: DrawableAspect, rootBounds: PxRect): Boolean {
+    val rootArea = area(rootBounds)
+    if (rootArea <= 0f) return false
+    val opacity = drawable.opacity ?: 1f
+    if (opacity < OPAQUE_OPACITY_THRESHOLD) return false
+    if (!drawable.fingerprint.isOpaqueInterior()) return false
+    return drawable.bounds.overlapArea(rootBounds) / rootArea >= ROOT_BACKGROUND_COVERAGE
   }
 
   /**
@@ -1242,6 +1478,12 @@ object Diff {
    * the same image ([pairUnobservableImages]).
    */
   private const val UNOBSERVABLE_PAIR_OVERLAP = 0.5f
+
+  /** Minimum node opacity for a drawable to count as an opaque root background fill. */
+  private const val OPAQUE_OPACITY_THRESHOLD = 0.95f
+
+  /** Minimum fraction of root area a drawable must cover to count as a root background fill. */
+  private const val ROOT_BACKGROUND_COVERAGE = 0.95f
 
   private fun area(bounds: PxRect): Float = bounds.width * bounds.height
 

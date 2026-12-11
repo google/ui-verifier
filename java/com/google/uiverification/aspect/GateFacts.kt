@@ -50,6 +50,8 @@ data class GateFacts(val roots: List<GateRoot>, val windows: List<GateRoot> = em
  *   excluded ([GateView.allowed]) and the others.
  * @property window the z-order index of the window, for an entry of [GateFacts.windows], or `null`
  *   for a migrated root.
+ * @property nodeId the [CaptureNode.id] of this root in the capture's node tree, or `null` when not
+ *   recorded or not visible.
  */
 data class GateRoot(
   val bounds: PxRect?,
@@ -57,6 +59,7 @@ data class GateRoot(
   val hosts: Int,
   val views: List<GateView>,
   val window: Int? = null,
+  val nodeId: NodeId? = null,
 )
 
 /**
