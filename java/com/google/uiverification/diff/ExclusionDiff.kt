@@ -109,6 +109,7 @@ internal object ExclusionDiff {
       "text" to Skip.CONTENT,
       "text not compared" to Skip.CONTENT,
       ImageDiff.FINGERPRINT to Skip.CONTENT,
+      ImageDiff.PERIMETER_FINGERPRINT to Skip.CONTENT,
       Diff.IMAGE_DRAWN to Skip.CONTENT,
       ToggleDiff.TOGGLE_STATE to Skip.CONTENT,
       ToggleDiff.STATE_NOT_EXPOSED to Skip.CONTENT,

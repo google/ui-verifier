@@ -72,15 +72,42 @@ object ImageDiff {
   /** The dimension of the fingerprint check; its values are the two fingerprints in hex. */
   const val FINGERPRINT = "fingerprint"
 
+  /**
+   * The dimension of the 4-edge perimeter-band fingerprint check for Compose-to-Compose drawables;
+   * its values are the two perimeter fingerprints in hex.
+   */
+  const val PERIMETER_FINGERPRINT = "perimeter fingerprint"
+
+  /**
+   * The largest difference, in 4-bit levels, between the same channel of the same perimeter cell
+   * that counts as the same drawable border/outline (verified empirically on Compose-to-Compose
+   * rendering).
+   */
+  const val PERIMETER_MAX_DIFFERENCE = 1
+
   /** The dimension of the opacity check, the same as a text's (docs/diff.md, "Opacity"). */
   const val OPACITY = "opacity"
 
   /**
-   * Whether [a] and [b] look the same, which is what pairing them first requires: their
-   * fingerprints are within [FINGERPRINT_TOLERANCE_LEVELS], or they differ only in coverage (
-   * [ImageFingerprint.differsOnlyInCoverage]) by at most [coverageLevels] of alpha.
+   * Whether [a] and [b] look the same, which is what pairing them first requires: their 6x6
+   * fingerprints are within [FINGERPRINT_TOLERANCE_LEVELS] (or differ only in coverage by at most
+   * [coverageLevels] of alpha), and when both are [DrawableAspect]s with a
+   * [DrawableAspect.perimeterFingerprint], their perimeter fingerprints are within
+   * [PERIMETER_MAX_DIFFERENCE].
    */
-  fun similar(a: InkAspect, b: InkAspect): Boolean =
+  fun similar(a: InkAspect, b: InkAspect): Boolean {
+    if (!bodySimilar(a, b)) return false
+    if (a is DrawableAspect && b is DrawableAspect) {
+      val lp = a.perimeterFingerprint
+      val mp = b.perimeterFingerprint
+      if (lp != null && mp != null && lp.maxDifference(mp) > PERIMETER_MAX_DIFFERENCE) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private fun bodySimilar(a: InkAspect, b: InkAspect): Boolean =
     a.fingerprint.maxDifference(b.fingerprint) <= FINGERPRINT_TOLERANCE_LEVELS ||
       a.fingerprint.differsOnlyInCoverage(b.fingerprint, coverageLevels(a.bounds, b.bounds))
 
@@ -123,10 +150,24 @@ object ImageDiff {
     checks +=
       Check(
         FINGERPRINT,
-        if (similar(legacy, migrated)) Verdict.MATCHED else Verdict.UNMATCHED,
+        if (bodySimilar(legacy, migrated)) Verdict.MATCHED else Verdict.UNMATCHED,
         legacy.fingerprint.hex,
         migrated.fingerprint.hex,
       )
+    if (legacy is DrawableAspect && migrated is DrawableAspect) {
+      val lp = legacy.perimeterFingerprint
+      val mp = migrated.perimeterFingerprint
+      if (lp != null && mp != null) {
+        checks +=
+          Check(
+            PERIMETER_FINGERPRINT,
+            if (lp.maxDifference(mp) <= PERIMETER_MAX_DIFFERENCE) Verdict.MATCHED
+            else Verdict.UNMATCHED,
+            lp.hex,
+            mp.hex,
+          )
+      }
+    }
     val l = legacy.bounds
     val m = migrated.bounds
     val horizontal = tolerances.position(l.width)
