@@ -54,6 +54,7 @@ import com.google.uiverification.aspect.TextStyle
 import com.google.uiverification.aspect.TextStyleRun
 import com.google.uiverification.aspect.TextUnverifiedReason
 import com.google.uiverification.aspect.UnverifiedAspect
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -290,8 +291,9 @@ object ComposeTextCapture {
    * inside the node's own modifiers such as padding, which is [LayoutInfo.coordinates]; for a text
    * field, its drawing node. Its window position includes the offsets of all enclosing layouts,
    * scrolling, and translations. [clip] is the clip of the text in the same coordinates, or `null`
-   * if nothing clips it (see [drawnLines]). Text that is scaled or rotated, by a graphics layer or
-   * by a View around the composition, is reported as unverified, as on the View side.
+   * if nothing clips it (see [drawnLines]). Uniformly scaled text scales its geometry and font size
+   * with the screen transform (matching [ViewTextCapture]); text that is non-uniformly scaled,
+   * mirrored, rotated, skewed, or perspective-transformed is reported as unverified.
    */
   private fun textAspect(
     node: ComposeNode,
@@ -299,7 +301,7 @@ object ComposeTextCapture {
     coordinates: LayoutCoordinates,
     clip: Rect?,
   ): Aspect? {
-    if (isScaledOrRotated(coordinates)) return unverified(node, SCALED_OR_ROTATED)
+    val scale = uniformScale(coordinates) ?: return unverified(node, SCALED_OR_ROTATED)
     val origin = coordinates.positionInWindow()
 
     val drawn = drawnLines(layout, clip)
@@ -316,17 +318,17 @@ object ComposeTextCapture {
     // Text made only of zero-width characters draws nothing.
     val extent = horizontalExtent(layout, lines) ?: return null
 
-    val style = style(layout) ?: return unverified(node, FONT_SIZE_NOT_IN_SP)
-    val firstBaseline = origin.y + layout.getLineBaseline(lines.first)
-    val lastBaseline = origin.y + layout.getLineBaseline(lines.last)
+    val style = style(layout, scale) ?: return unverified(node, FONT_SIZE_NOT_IN_SP)
+    val firstBaseline = origin.y + layout.getLineBaseline(lines.first) * scale
+    val lastBaseline = origin.y + layout.getLineBaseline(lines.last) * scale
     val bounds =
       PxRect(
-        left = origin.x + extent.left,
+        left = origin.x + extent.left * scale,
         top = firstBaseline - style.fontSize,
-        right = origin.x + extent.right,
+        right = origin.x + extent.right * scale,
         bottom = lastBaseline,
       )
-    val styles = styleAndRuns(layout, style)
+    val styles = styleAndRuns(layout, style, scale)
     // The end of an ellipsized line is a subpixel detail of each toolkit (TextAspect.unobservable).
     val ends = HashSet<TextDimension>()
     var ellipsized = false
@@ -499,12 +501,12 @@ object ComposeTextCapture {
    * The font size is converted to pixels with the layout's own density, which applies the user's
    * font scale the same way the text was laid out, including nonlinear scaling of large fonts.
    */
-  private fun style(layout: TextLayoutResult): TextStyle? {
+  private fun style(layout: TextLayoutResult, scale: Float = 1f): TextStyle? {
     val input = layout.layoutInput
     val style = resolveDefaults(input.style, input.layoutDirection)
     val fontSize = style.fontSize
     if (!fontSize.isSp) return null
-    return textStyle(style, with(input.density) { fontSize.toPx() })
+    return textStyle(style, with(input.density) { fontSize.toPx() } * scale)
   }
 
   /** The style [style] draws with, at [fontSizePx]; see [style]. */
@@ -537,7 +539,11 @@ object ComposeTextCapture {
    * relative to the text's own size. Span styles that draw all the text in one style give that
    * style and no runs.
    */
-  private fun styleAndRuns(layout: TextLayoutResult, base: TextStyle): StyleAndRuns {
+  private fun styleAndRuns(
+    layout: TextLayoutResult,
+    base: TextStyle,
+    scale: Float = 1f,
+  ): StyleAndRuns {
     val input = layout.layoutInput
     val spanStyles = input.text.spanStyles
     if (spanStyles.isEmpty()) return StyleAndRuns(base, emptyList())
@@ -559,7 +565,7 @@ object ComposeTextCapture {
         val fontSize = merged.fontSize
         val fontSizePx =
           when {
-            fontSize.isSp -> with(input.density) { fontSize.toPx() }
+            fontSize.isSp -> with(input.density) { fontSize.toPx() } * scale
             fontSize.isEm -> base.fontSize * fontSize.value
             else -> base.fontSize
           }
@@ -732,19 +738,47 @@ object ComposeTextCapture {
   }
 
   /**
-   * Whether [coordinates] are scaled or rotated relative to the screen. The screen transform
-   * includes graphics layers and the transforms of the Views around the composition.
+   * Returns the uniform positive screen scale of [coordinates] (1.0 when unscaled), or `null` if
+   * [coordinates] are non-uniformly scaled, mirrored, rotated, or skewed relative to the screen.
+   * The screen transform includes graphics layers and the transforms of the Views around the
+   * composition.
    */
-  private fun isScaledOrRotated(coordinates: LayoutCoordinates): Boolean {
+  private fun uniformScale(coordinates: LayoutCoordinates): Float? {
     val matrix = Matrix()
     coordinates.transformToScreen(matrix)
     val origin = matrix.map(Offset.Zero)
     val x = matrix.map(Offset(UNIT, 0f)) - origin
     val y = matrix.map(Offset(0f, UNIT)) - origin
-    return x != Offset(UNIT, 0f) || y != Offset(0f, UNIT)
+    val xy = matrix.map(Offset(UNIT, UNIT))
+    val scaleX = x.x / UNIT
+    val scaleY = y.y / UNIT
+    val skewY = x.y / UNIT
+    val skewX = y.x / UNIT
+    if (
+      !scaleX.isFinite() ||
+        !scaleY.isFinite() ||
+        !skewX.isFinite() ||
+        !skewY.isFinite() ||
+        !xy.x.isFinite() ||
+        !xy.y.isFinite() ||
+        scaleX <= 0f ||
+        scaleY <= 0f
+    ) {
+      return null
+    }
+    val noise = SCALE_NOISE * maxOf(scaleX, scaleY)
+    if (abs(skewX) > noise || abs(skewY) > noise) return null
+    if (abs(scaleX - scaleY) > noise) return null
+    val expectedX = origin.x + x.x + y.x
+    val expectedY = origin.y + x.y + y.y
+    val cornerTol = noise * UNIT
+    if (abs(xy.x - expectedX) > cornerTol || abs(xy.y - expectedY) > cornerTol) return null
+    val avg = (scaleX + scaleY) * 0.5f
+    return if (abs(avg - 1f) <= SCALE_NOISE) 1f else avg
   }
 
   private const val UNIT = 100f
+  private const val SCALE_NOISE = 1e-4f
 
   // Reasons for an unverified text that only the Compose capture reports; the reasons that the View
   // capture reports too are in [TextUnverifiedReason].

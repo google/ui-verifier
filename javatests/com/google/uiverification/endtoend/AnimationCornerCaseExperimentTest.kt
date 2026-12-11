@@ -360,19 +360,18 @@ class AnimationCornerCaseExperimentTest {
     assertThat(boxMatched.firstDifference).isNull()
     assertThat(boxDiff.firstDifference).isNotNull()
 
-    // 2) Box with Text inside scaled graphicsLayer: ComposeTextCapture emits
-    // UnverifiedAspect("text is scaled or rotated") on every scaled frame, causing FrameDiff
-    // to report UNVERIFIED (firstDifference != null) even on an identical matched pair!
+    // 2) Box with Text inside uniformly scaled graphicsLayer: ComposeTextCapture scales bounds,
+    // baselines, and fontSize by the uniform scale, so matched pairs match and scale mutants fail!
     val textBase1 = capture { scaleBoxScreen(it, targetScale = 1.5f, includeText = true) }
     val textBase2 = capture { scaleBoxScreen(it, targetScale = 1.5f, includeText = true) }
+    val textMutant = capture { scaleBoxScreen(it, targetScale = 1.2f, includeText = true) }
     val textMatched = FrameDiff.diff(listOf(textBase1), listOf(textBase2)).single()
-    println(
-      "[EXP2H-SCALE-WITH_TEXT] matched verdicts=${textMatched.frames.map { it.report?.verdict }}, " +
-        "firstDiff=${textMatched.firstDifference?.offsetMs}, " +
-        "diffs=${textMatched.firstDifference?.let { FrameDiff.differences(it) }}"
-    )
-    assertThat(textMatched.firstDifference).isNotNull()
-    assertThat(textMatched.firstDifference?.report?.verdict).isEqualTo(Verdict.UNVERIFIED)
+    val textDiff = FrameDiff.diff(listOf(textBase1), listOf(textMutant)).single()
+    logComparison("EXP2H-SCALE-WITH_TEXT", textMatched, textDiff)
+    assertThat(textMatched.frames.size).isAtLeast(3)
+    assertThat(textMatched.firstDifference).isNull()
+    assertThat(textDiff.firstDifference).isNotNull()
+    assertThat(textDiff.firstDifference?.report?.verdict).isEqualTo(Verdict.UNMATCHED)
   }
 
   // ---------------------------------------------------------------------------
@@ -400,24 +399,22 @@ class AnimationCornerCaseExperimentTest {
     val verdicts = matched.frames.map { it.report?.verdict }
     println(
       "[EXP2I-ROTATIONZ] matched verdicts=$verdicts, " +
-        "firstDiff=${matched.firstDifference?.offsetMs} " +
-        "(verdict=${matched.firstDifference?.report?.verdict}), " +
-        "diffs=${matched.firstDifference?.let { FrameDiff.differences(it) }}"
+        "firstDiff=${matched.firstDifference?.offsetMs}"
     )
     println(
       "[EXP2I-ROTATIONZ] mutant firstDiff=${diff.firstDifference?.offsetMs} " +
-        "(verdict=${diff.firstDifference?.report?.verdict})"
+        "(verdict=${diff.firstDifference?.report?.verdict}), " +
+        "diffs=${diff.firstDifference?.let { FrameDiff.differences(it).take(3) }}"
     )
 
-    // Record empirical measurement: on intermediate non-90° frames in Compose-to-Compose,
-    // ComposeImageCapture.drawable emits UnverifiedAspect("drawable is rotated or skewed"),
-    // causing Diff.diff to return Verdict.UNVERIFIED and FrameDiff to flag even the matched pair!
-    val hasUnverifiedIntermediate = verdicts.any { it == Verdict.UNVERIFIED }
-    println("[EXP2I-ROTATIONZ] EMPIRICAL: hasUnverifiedIntermediate=$hasUnverifiedIntermediate")
+    // With 2D affine rasterization in Compose-to-Compose, intermediate rotated frames are fully
+    // observed: identical rotation matches across every frame, while a duration mutant is
+    // UNMATCHED.
     assertThat(step1.frames.size).isAtLeast(3)
-    assertThat(hasUnverifiedIntermediate).isTrue()
-    assertThat(matched.firstDifference).isNotNull()
-    assertThat(matched.firstDifference?.report?.verdict).isEqualTo(Verdict.UNVERIFIED)
+    assertThat(verdicts.all { it == Verdict.MATCHED }).isTrue()
+    assertThat(matched.firstDifference).isNull()
+    assertThat(diff.firstDifference).isNotNull()
+    assertThat(diff.firstDifference?.report?.verdict).isEqualTo(Verdict.UNMATCHED)
   }
 
   // ---------------------------------------------------------------------------
