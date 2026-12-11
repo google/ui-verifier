@@ -134,11 +134,29 @@ cataloged in
         `AnimatedVectorDrawable`) are verifiable via `DrawableAspect`
         fingerprints vs. require a documented limitation or targeted formula
         (R2, R5).
-    5.  **Mixed finite + continuous animations on one screen**: handle a finite
-        transition (e.g., `ModalBottomSheet` enter or `AnimatedVisibility`)
-        running alongside an indeterminate `CircularProgressIndicator` or
-        `LaunchedEffect` loop without freezing mid-transition under
-        `settleDurationMs` or expiring `Snackbar`s under `stepPeriodMs`.
+    5.  **Mixed finite + continuous animations on one screen and step-start
+        virtual-clock alignment**:
+        *   *Problem*: A finite transition (e.g., `ModalBottomSheet` enter or
+            `AnimatedVisibility`) running alongside an indeterminate
+            `CircularProgressIndicator` or `LaunchedEffect` loop can freeze
+            mid-transition under `settleDurationMs`. Separately, advancing the
+            virtual clock to a fixed period (`stepPeriodMs = 10_000L`) between
+            steps expires Material 3 `Snackbar`s (`Short` = 4 s, `Long` = 10 s),
+            tooltips, `delay()` timers, and `DelayedOnsets` (`FLOW_LIMIT_MS =
+            1000L`), which is why `stepPeriodMs` currently defaults to `0L`
+            (opt-in). Even when opted in, if one side's step takes 9.9 s and
+            the other takes 10.1 s, `(elapsed / periodMs + 1) * periodMs`
+            snaps them into different slots (10 s vs. 20 s).
+        *   *How to solve once animation synchronization is ready*: Replace the
+            blind 10 s jump with clock alignment that activates only for active
+            continuous/infinite animations (or rebases only the animation's
+            phase clock without firing unrelated finite timers) and avoids
+            slot-boundary splits.
+        *   *R1 experiment*: Multi-step trace where Step 0 opens a 4 s
+            Material 3 `Snackbar` while an infinite `rememberInfiniteTransition`
+            runs and Step 1 clicks `"Undo"` (must `MATCHED` even when Step 0
+            settles faster on one side); mutant that changes the infinite
+            animation's period or drops `"Undo"` (must `UNMATCHED`).
     6.  **`SharedTransitionLayout`, `LookaheadScope`, `LazyItemScope.animateItem`,
         `HorizontalPager`, and `SeekableTransitionState`**: build small
         isolated experiments and end-to-end pairs + mutants for each.
@@ -206,19 +224,43 @@ cataloged in
         ($N(N-1)/2$ composites, i.e., 3 for $N=3$; fall back to `1-or-N` for
         $N > 4$), matched by interval partitioning at diff time rather than
         enumerating $2^{N-1}$ trees in JSON.
-*   **Additional problems and limitations that OR can unlock** (beyond
-    `background + border` ↔ `drawWithCache`):
-    1.  **`docs/issues.md` #1 (Multi-modifier consolidation/splitting)** —
-        directly solved for same-coordinate chains (`background + border` ↔
-        `drawWithCache`, and stacked `background` modifiers).
-    2.  **`docs/issues.md` #2 (Thin `1.dp` borders under 6×6 4-bit
-        fingerprints)** — directly solved when composited branches include a
-        perimeter/edge-band fingerprint.
-    3.  **`docs/issues.md` #5 (Unmerged `SemanticsAspect` splitting across
-        extracted child composables)** — *conceptually extensible*: if the OR
-        mechanism is generalized beyond drawables later, a parent + extracted
-        child whose merged semantics are identical could be modeled as an OR
-        between unmerged vs. merged semantics.
+*   **Additional problems and limitations that OR can unlock** (once the OR
+    representation is ready, these problems can also be handled and should be
+    addressed with R1 experiments):
+    1.  **Multi-modifier consolidation/splitting** — directly solves
+        refactoring `Modifier.background(bg, shape).border(1.dp, stroke, shape)`
+        (2 `DrawModifierNode`s) into a single `Modifier.drawWithCache {
+        onDrawBehind { ... } }` (1 `DrawModifierNode`), as well as stacked
+        `background` modifiers on the same `coordinates`.
+    2.  **Thin `1.dp` borders and subtle color shifts under 6×6 4-bit
+        fingerprints** — a `1.dp` border on a large card (`300.dp × 200.dp`)
+        covers ~3% of each 6×6 cell (below the 1-level ~16/255 tolerance), so
+        dropping it can pass as `MATCHED`. Attaching a perimeter/edge-band
+        fingerprint to composited OR branches directly closes this gap; verify
+        with R1 pairs (`1.dp` border matched across densities) and mutants
+        (dropped `1.dp` border or changed stroke color -> `UNMATCHED`).
+    3.  **Unmerged `SemanticsAspect` splitting across extracted child
+        composables (and additional semantic properties)**:
+        *   *Problem*: Extracting a child composable (a common Compose
+            skippability refactor) that moves `Modifier.semantics {
+            stateDescription = "On" }` from a clickable parent onto a child
+            splits 1 unmerged `SemanticsAspect` into 2, causing a false
+            `UNMATCHED` even though the merged TalkBack semantics tree is
+            identical. Separately, properties such as `Selected` (for
+            `Modifier.selectable` tabs/chips), `Heading`, `LiveRegion`, `Error`,
+            and `isClearingSemantics` are not yet captured in `SemanticsAspect`
+            (some are checked only when `accessibility=strict`).
+        *   *How to solve once OR groups are ready*: Generalize OR groups to
+            semantics (or pair unmerged `SemanticsAspect`s with the merged
+            `AccessibilityDiff` channel) so a parent + extracted child whose
+            merged semantics match can pair cleanly, and decide which remaining
+            semantic properties belong in `SemanticsAspect` vs.
+            `AccessibilityDiff`.
+        *   *R1 experiment*: Matched pair where a clickable parent with
+            `stateDescription` / `Role` is refactored by extracting a child
+            composable (must `MATCHED`); mutants that drop `stateDescription`,
+            `Role`, `Selected`, or `CustomAccessibilityAction` (must
+            `UNMATCHED`).
     4.  **[limitation.md: One drawable that draws several images](limitation.md#one-drawable-that-draws-several-images)**
         (e.g., `RatingBar`'s single progress drawable vs. a Compose `Row` of 5
         `Icon` stars, or View `LayerDrawable` / XML `<shape>` vs. Compose
@@ -251,6 +293,43 @@ cataloged in
     3.  **Budget (R5)**: measure Compose-side capture latency and JSON size
         overhead on real OSS screens (`ImageToolbox`, `Home Assistant`) to
         confirm `1-or-N` stays within the performance budget.
+
+### Scope Compose-to-Compose strictness on hybrid View + Compose screens
+
+*   **Problem.** `CaptureResult.comparison = Comparison.COMPOSE_TO_COMPOSE` is
+    currently a screen-wide flag (`ScreenCapture.kt`). On a hybrid screen —
+    such as a Compose screen embedding an `AndroidView` (e.g., Home Assistant's
+    `HAWebView`, camera preview, or maps) or a legacy View screen containing a
+    single `ComposeView` banner — strict Compose-to-Compose rules (deciding
+    affordances, descriptions, and drawables) apply to the `NodeOrigin.VIEW`
+    subtrees on that screen as well, unless those Views are explicitly excluded
+    via `Exclusions.DEFAULT_CLASSES` or `verifierSkip`.
+*   **How to solve.** Once per-aspect origin filtering is needed for hybrid
+    regression suites, apply Compose-to-Compose deciding rules only to aspects
+    originating from `NodeOrigin.COMPOSE` nodes (keeping `NodeOrigin.VIEW`
+    subtrees under migration report-only rules for affordances, descriptions,
+    and drawables), or require explicit exclusion of embedded Views.
+*   **What to check (R1).** Hybrid screen with a `ComposeView` and a non-excluded
+    `AndroidView`: refactoring only the Compose subtree stays `MATCHED` without
+    false alarms from View-side background drawables, while dropping a Compose
+    `clickable` or `contentDescription` reports `UNMATCHED`.
+
+### Parameterize remaining internal `"legacy"`/`"migrated"` prose in Compose-to-Compose reports
+
+*   **Problem.** Top-level `ReportText` summaries, `VerifierDiffTest`, and
+    `EquivalenceMatcherMain` HTML reports use `base`/`fixed` labels when
+    comparing Compose-to-Compose captures, but several internal diagnostic
+    strings constructed inside `Diff.kt`, `TraceDiff.kt`, `FrameDiff.kt`,
+    `ScreenshotReport.kt`, and `EquivalenceMatcher.kt` still hardcode
+    `"legacy"`, `"migrated"`, `"left/right side"`, or `"migration gate"`.
+*   **How to solve.** Thread the resolved side labels (or comparison mode)
+    through internal check descriptions and HTML cell notes, or reword those
+    diagnostics into toolkit-neutral phrasing.
+*   **What to check.** Unit tests in `ReportTextTest`, `TraceDiffTest`, and
+    `ScreenshotReportTest` asserting that Compose-to-Compose failure reports
+    (crashes, unresolved targets, unobserved areas, motion faults) contain no
+    `"legacy"` or `"migrated"` wording while migration reports keep their
+    existing wording.
 
 ### Turn real View animations on by default
 
