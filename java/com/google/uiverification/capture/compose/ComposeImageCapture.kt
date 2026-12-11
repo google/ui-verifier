@@ -19,6 +19,8 @@ package com.google.uiverification.capture.compose
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Matrix as AndroidMatrix
+import android.graphics.Paint as AndroidPaint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Canvas
@@ -39,6 +41,7 @@ import com.google.uiverification.aspect.DrawableAlternative
 import com.google.uiverification.aspect.DrawableAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
+import com.google.uiverification.aspect.InkAspect
 import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.PerimeterFingerprint
 import com.google.uiverification.aspect.PxRect
@@ -47,8 +50,10 @@ import com.google.uiverification.capture.ClipMask
 import com.google.uiverification.capture.ImageCandidates
 import com.google.uiverification.capture.ImageInk
 import com.google.uiverification.capture.PxAxisTransform
+import com.google.uiverification.capture.PxScaleTranslate
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -182,13 +187,7 @@ object ComposeImageCapture {
           openCoords = drawNode.coordinates
         }
         val aspect =
-          drawable(
-            node,
-            drawNode,
-            recomputeLayerBlocks,
-            reportDrawableUnverified,
-            perimeterBandPx,
-          )
+          drawable(node, drawNode, recomputeLayerBlocks, reportDrawableUnverified, perimeterBandPx)
         when (aspect) {
           is DrawableAspect -> {
             val index = aspects.size
@@ -204,7 +203,8 @@ object ComposeImageCapture {
         }
       } else {
         flushRun()
-        val aspect = if (!hasText) image(node, drawNode, recomputeLayerBlocks) else null
+        val aspect =
+          if (!hasText) image(node, drawNode, recomputeLayerBlocks, composeToCompose) else null
         when {
           aspect is ImageAspect && (adapters.isNotEmpty() || candidates != null) ->
             aspects += aspect.copy(source = source(node, drawNode, aspect, adapters, candidates))
@@ -380,6 +380,7 @@ object ComposeImageCapture {
     node: ComposeNode,
     drawNode: LayoutNodeBridge.DrawNode,
     recomputeLayerBlocks: Boolean,
+    composeToCompose: Boolean,
   ): Aspect? {
     val provenance = ComposeTextCapture.provenance(node)
     val coordinates = drawNode.coordinates
@@ -389,7 +390,8 @@ object ComposeImageCapture {
     node.visibilityUnverified?.let {
       return unverified(node, provenance, it)
     }
-    val toWindow = toWindow(coordinates) ?: return unverified(node, provenance, ROTATED)
+    val toWindow = toWindow(coordinates)
+    if (toWindow == null && !composeToCompose) return unverified(node, provenance, ROTATED)
     val pixels =
       try {
         draw(node, drawNode, width, height)
@@ -402,22 +404,44 @@ object ComposeImageCapture {
     val make = { id: NodeId, bounds: PxRect, from: String, fingerprint: ImageFingerprint ->
       ImageAspect(id, bounds, from, fingerprint, opacity = node.opacity)
     }
-    return ImageInk.aspect(
-      pixels,
-      width,
-      height,
-      toWindow,
-      node.visibleBounds,
-      node.id,
-      provenance,
-      make,
-    ) ?: unverified(node, provenance, "image node draws nothing; its image may not load")
+    val aspect =
+      if (toWindow != null) {
+        ImageInk.aspect(
+          pixels,
+          width,
+          height,
+          toWindow,
+          node.visibleBounds,
+          node.id,
+          provenance,
+          make,
+        )
+      } else {
+        transformedAspect(
+          pixels,
+          width,
+          height,
+          coordinates,
+          node.visibleBounds,
+          node.id,
+          provenance,
+          perimeterBandPx = 0,
+          unverifiedReason = ROTATED,
+        ) { id, bounds, from, fingerprint, _ ->
+          make(id, bounds, from, fingerprint)
+        }
+      }
+    return aspect
+      ?: unverified(node, provenance, "image node draws nothing; its image may not load")
   }
 
   /**
    * Returns the drawable of a draw node that does not measure, or `null` when it draws nothing.
    * When [reportUnverified] is `true` (Compose-to-Compose comparisons where drawables decide),
-   * unobservable drawables are reported as [UnverifiedAspect]s instead of being silently dropped.
+   * rotated drawables are rasterized through their 2D window affine transform so smooth rotation
+   * animations are verified instead of reporting false `UNVERIFIED`, and truly unobservable
+   * drawables (e.g. throwing draw lambdas, 3D perspective, or degenerate transforms) are reported
+   * as [UnverifiedAspect]s instead of being silently dropped.
    */
   private fun drawable(
     node: ComposeNode,
@@ -434,13 +458,8 @@ object ComposeImageCapture {
     if (node.visibilityUnverified != null) {
       return if (reportUnverified) unverified(node, provenance, node.visibilityUnverified) else null
     }
-    val toWindow =
-      toWindow(coordinates)
-        ?: return if (reportUnverified) {
-          unverified(node, provenance, "drawable is rotated or skewed")
-        } else {
-          null
-        }
+    val toWindow = toWindow(coordinates)
+    if (toWindow == null && !reportUnverified) return null
     val pixels =
       try {
         draw(node, drawNode, width, height)
@@ -467,13 +486,129 @@ object ComposeImageCapture {
         perimeter: PerimeterFingerprint? ->
         DrawableAspect(id, bounds, from, fingerprint, opacity = node.opacity, perimeter)
       }
-    return ImageInk.aspect(
+    if (toWindow != null) {
+      return ImageInk.aspect(
+        pixels,
+        width,
+        height,
+        toWindow,
+        node.visibleBounds,
+        node.id,
+        provenance,
+        perimeterBandPx,
+        make,
+      )
+    }
+    return transformedAspect(
       pixels,
       width,
       height,
-      toWindow,
+      coordinates,
       node.visibleBounds,
       node.id,
+      provenance,
+      perimeterBandPx,
+      unverifiedReason = "drawable is rotated or skewed",
+      make = make,
+    )
+  }
+
+  /**
+   * Renders [pixels] (drawn in [coordinates]' local `width x height` space) into its window-space
+   * axis-aligned bounding box through the 2D affine map of [coordinates], then builds the aspect
+   * via [ImageInk.aspect]. Returns an [UnverifiedAspect] when the transform is non-affine (e.g. 3D
+   * perspective), degenerate, non-finite, or exceeds [MAX_TRANSFORMED_DIM].
+   */
+  @SuppressLint("UseKtx") // Avoids core-ktx: this code is compiled into each evaluated app.
+  private fun transformedAspect(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    coordinates: LayoutCoordinates,
+    visibleBounds: PxRect,
+    nodeId: NodeId,
+    provenance: String,
+    perimeterBandPx: Int,
+    unverifiedReason: String,
+    make: (NodeId, PxRect, String, ImageFingerprint, PerimeterFingerprint?) -> InkAspect,
+  ): Aspect? {
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val c0 = coordinates.localToWindow(Offset.Zero)
+    val c1 = coordinates.localToWindow(Offset(w, 0f))
+    val c2 = coordinates.localToWindow(Offset(0f, h))
+    val c3 = coordinates.localToWindow(Offset(w, h))
+    if (
+      !c0.x.isFinite() ||
+        !c0.y.isFinite() ||
+        !c1.x.isFinite() ||
+        !c1.y.isFinite() ||
+        !c2.x.isFinite() ||
+        !c2.y.isFinite() ||
+        !c3.x.isFinite() ||
+        !c3.y.isFinite()
+    ) {
+      return UnverifiedAspect(nodeId, visibleBounds, provenance, unverifiedReason)
+    }
+    // Reject non-affine (3D perspective) transforms where the 4th corner diverges from the
+    // parallelogram spanned by c0, c1, c2.
+    val expectedC3X = c1.x + c2.x - c0.x
+    val expectedC3Y = c1.y + c2.y - c0.y
+    if (
+      abs(c3.x - expectedC3X) > AFFINE_TOLERANCE_PX || abs(c3.y - expectedC3Y) > AFFINE_TOLERANCE_PX
+    ) {
+      return UnverifiedAspect(nodeId, visibleBounds, provenance, unverifiedReason)
+    }
+    val a = (c1.x - c0.x) / w
+    val b = (c2.x - c0.x) / h
+    val c = (c1.y - c0.y) / w
+    val d = (c2.y - c0.y) / h
+    val det = a * d - b * c
+    if (abs(det) < MIN_AFFINE_DET) {
+      return UnverifiedAspect(nodeId, visibleBounds, provenance, unverifiedReason)
+    }
+    val minX = floor(minOf(c0.x, c1.x, c2.x, c3.x)).toInt()
+    val minY = floor(minOf(c0.y, c1.y, c2.y, c3.y)).toInt()
+    val maxX = ceil(maxOf(c0.x, c1.x, c2.x, c3.x)).toInt()
+    val maxY = ceil(maxOf(c0.y, c1.y, c2.y, c3.y)).toInt()
+    val outW = maxX - minX
+    val outH = maxY - minY
+    if (outW <= 0 || outH <= 0) return null
+    if (outW > MAX_TRANSFORMED_DIM || outH > MAX_TRANSFORMED_DIM) {
+      return UnverifiedAspect(nodeId, visibleBounds, provenance, unverifiedReason)
+    }
+    val matrix = AndroidMatrix()
+    val mapped =
+      matrix.setPolyToPoly(
+        floatArrayOf(0f, 0f, w, 0f, 0f, h),
+        0,
+        floatArrayOf(c0.x - minX, c0.y - minY, c1.x - minX, c1.y - minY, c2.x - minX, c2.y - minY),
+        0,
+        3,
+      )
+    if (!mapped) return UnverifiedAspect(nodeId, visibleBounds, provenance, unverifiedReason)
+    val srcBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    var dstBitmap: Bitmap? = null
+    val dstPixels =
+      try {
+        val dst = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        dstBitmap = dst
+        srcBitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+        val canvas = AndroidCanvas(dst)
+        val paint = AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG or AndroidPaint.ANTI_ALIAS_FLAG)
+        canvas.drawBitmap(srcBitmap, matrix, paint)
+        IntArray(outW * outH).also { dst.getPixels(it, 0, outW, 0, 0, outW, outH) }
+      } finally {
+        srcBitmap.recycle()
+        dstBitmap?.recycle()
+      }
+    return ImageInk.aspect(
+      dstPixels,
+      outW,
+      outH,
+      PxScaleTranslate(1f, 1f, minX.toFloat(), minY.toFloat()),
+      visibleBounds,
+      nodeId,
       provenance,
       perimeterBandPx,
       make,
@@ -669,6 +804,9 @@ object ComposeImageCapture {
    * separate from full-card backgrounds).
    */
   private const val COMPOSITE_MIN_IOU = 0.80f
+  private const val AFFINE_TOLERANCE_PX = 1f
+  private const val MIN_AFFINE_DET = 1e-4f
+  private const val MAX_TRANSFORMED_DIM = 4096
 
   /** Why an image that is turned by an angle that is not a multiple of 90 degrees is unverified. */
   internal const val ROTATED = "image is rotated by an angle that is not a multiple of 90 degrees"
