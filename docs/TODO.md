@@ -107,6 +107,49 @@ is done).
 
 ## Next changes
 
+### Graduate animation equivalence from prototype to full corner-case coverage
+
+Frame sampling, `FrameDiff`, `settleDurationMs`, and step-start alignment are
+the initial prototype for motion verification, and currently cover only a small
+subset of real-world Compose animations. The next milestone is to systematically
+verify and harden animation equivalence across all 58 animation categories
+cataloged in
+[regression_motion.md: Animation verification taxonomy](regression_motion.md#animation-verification-taxonomy-target-coverage)
+(every official Jetpack Compose animation API plus animations observed in
+`ImageToolbox`, `Home Assistant`, `Trail Sense`, and `Wikipedia`).
+
+*   **Key corner cases to design and verify with R1 experiments:**
+    1.  **Under-damped `spring` overshoot vs. regression jumps**: distinguish
+        intentional spring bounce from unintended backward-jump regressions when
+        `slackPx = 0`.
+    2.  **Mid-flight interruption & retargeting**: support dispatching a second
+        action while an earlier animation is still in progress (before settle)
+        and comparing the retargeted trajectory.
+    3.  **Rotated and 3D-transformed animations** (`rotationZ`, `rotationX/Y`,
+        `scaleX/Y`): avoid false `UNVERIFIED` drops on smoothly rotating
+        drawables/images (e.g., compass needles, spinners, image rotation
+        handles).
+    4.  **Draw-phase and `Canvas` / `AnimatedImageVector` motion**: determine
+        which pixel-only animations (shimmers, custom switches, progress arcs,
+        `AnimatedVectorDrawable`) are verifiable via `DrawableAspect`
+        fingerprints vs. require a documented limitation or targeted formula
+        (R2, R5).
+    5.  **Mixed finite + continuous animations on one screen**: handle a finite
+        transition (e.g., `ModalBottomSheet` enter or `AnimatedVisibility`)
+        running alongside an indeterminate `CircularProgressIndicator` or
+        `LaunchedEffect` loop without freezing mid-transition under
+        `settleDurationMs` or expiring `Snackbar`s under `stepPeriodMs`.
+    6.  **`SharedTransitionLayout`, `LookaheadScope`, `LazyItemScope.animateItem`,
+        `HorizontalPager`, and `SeekableTransitionState`**: build small
+        isolated experiments and end-to-end pairs + mutants for each.
+    7.  **Repeated / dynamic element identity in `FrameDiff`**: pair moving
+        trajectories robustly when items enter, exit, reorder, or change their
+        `contentDescription` mid-animation.
+*   **What to check.** For every category in the taxonomy, add a real-rendering
+    R1 verification test (equivalent pair `MATCHED` + mutant `UNMATCHED` or
+    explicitly documented limitation under R2/R5) and validate zero false
+    alarms on `ImageToolbox` and `Home Assistant` screens.
+
 ### Turn real View animations on by default
 
 *   `-Dui_verification.real_view_animations=true` runs legacy View animations

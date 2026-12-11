@@ -302,6 +302,176 @@ step on the virtual clock.
 Tests: `MotionEndToEndTest`
 (`continuousAnimatableLoop_capturesAtEqualVirtualTimeInComposeToCompose`).
 
+## Animation verification taxonomy (target coverage)
+
+Frame sampling, `FrameDiff`, and `settleDurationMs` are the initial prototype
+for motion verification. To graduate animation equivalence to full corner-case
+coverage (tracked in [TODO.md](TODO.md#graduate-animation-equivalence-from-prototype-to-full-corner-case-coverage)),
+every animation mechanism below—drawn from the official Jetpack Compose
+animation guides and real open-source apps (`ImageToolbox`, `Home Assistant`,
+`Trail Sense`, `Wikipedia`)—needs explicit R1 verification tests (equivalent
+pairs + mutants) and clearly documented observability boundaries.
+
+### 1. High-level composable transitions
+
+1.  **`AnimatedVisibility` — fade (`fadeIn` / `fadeOut`)**: alpha curve via
+    block `graphicsLayer` (requires Compose 1.13+ `NodeCoordinator.alpha` for
+    text/image/drawable opacity).
+2.  **`AnimatedVisibility` — slide (`slideIn` / `slideOut`,
+    `slideInHorizontally` / `slideInVertically`)**: bounds translation during
+    enter/exit.
+3.  **`AnimatedVisibility` — expand/shrink (`expandIn` / `shrinkOut`,
+    `expandHorizontally` / `expandVertically`)**: animated clip envelope and
+    layout size.
+4.  **`AnimatedVisibility` — scale (`scaleIn` / `scaleOut` with
+    `transformOrigin`)**: scaled bounds and pivot verification.
+5.  **`AnimatedVisibility` with `MutableTransitionState`**: enter animation
+    triggered on initial composition before any user action.
+6.  **`Modifier.animateEnterExit`**: child-specific staggered enter/exit specs
+    inside a shared `AnimatedVisibilityScope`.
+7.  **`AnimatedContent`** (`ContentTransform`, `SizeTransform`, `slideIntoContainer`):
+    simultaneous outgoing/incoming content swap and container size interpolation
+    (389 uses in `ImageToolbox`).
+8.  **`Crossfade`**: alpha cross-transition between mutually exclusive content
+    trees (28 uses in `ImageToolbox`).
+
+### 2. Value-based and state-driven animations
+
+9.  **`animateFloatAsState`**: single-property float interpolation (alpha,
+    rotation, progress, scale; 194 uses in `ImageToolbox`).
+10. **`animateDpAsState`**: layout dimension, padding, elevation, corner radius,
+    and offset animation (136 uses in `ImageToolbox`; `LocationTrackingView` in
+    `Home Assistant`).
+11. **`animateColorAsState`**: background, text color, icon tint, and container
+    color transitions (170 uses in `ImageToolbox`).
+12. **`animateIntAsState` / `animateIntOffsetAsState` / `animateIntSizeAsState`**:
+    discrete integer and pixel-snapped geometry transitions.
+13. **`animateOffsetAsState` / `animateSizeAsState` / `animateRectAsState`**:
+    2D float geometry interpolation.
+14. **`animateValueAsState` (custom `TwoWayConverter`)**: app-defined animated
+    value types (e.g., `ImageToolbox`'s `animateFloatingRangeAsState`).
+15. **`updateTransition` & `createChildTransition`**: multi-property
+    synchronized state machines (8 uses in `ImageToolbox`).
+16. **`SeekableTransitionState`**: programmatically or gesture-scrubbed
+    transition progress (`seekTo`, `animateTo`).
+17. **`rememberInfiniteTransition`**: continuous pulsing, rotation, and shimmer
+    phase loops (`BlockInsecureScreen` in `Home Assistant`; 12 uses in
+    `ImageToolbox`).
+18. **Suspend `animate` / `animateDecay` (`androidx.compose.animation.core`)**:
+    direct coroutine value animation outside state wrappers.
+
+### 3. Low-level and coroutine-driven animations
+
+19. **`Animatable.animateTo`**: imperative one-shot animation with velocity
+    carry-over (72 uses in `ImageToolbox`; `BlockInsecureScreen` in
+    `Home Assistant`).
+20. **`Animatable.animateDecay`**: momentum/friction fling decay after touch
+    release.
+21. **Continuous `LaunchedEffect { while (true) { animatable.animateTo(...) } }`
+    loops**: app-driven infinite loops bypassing `InfiniteAnimationPolicy`
+    (verified with `settleDurationMs`).
+22. **`TargetBasedAnimation`**: stateless manual `getValueFromNanos` evaluation.
+23. **`DecayAnimation`**: stateless physics decay calculation.
+24. **`withFrameNanos` / `withInfiniteAnimationFrameNanos` frame loops**:
+    custom per-frame physics, particle, or clock-driven animations.
+
+### 4. `AnimationSpec` and timing-curve variations
+
+25. **`spring` (under-damped bounce / overshoot)**: must distinguish intentional
+    spring overshoot from unintended backward-jump regressions in
+    `FrameDiff.invariantFaults`.
+26. **`tween` (duration, `delayMillis`, `Easing` / `CubicBezierEasing`)**:
+    verifying timing curve and start-delay parity.
+27. **`keyframes`**: multi-stop timestamped value curves with per-segment
+    easing.
+28. **`keyframesWithSpline`**: smooth 2D spline trajectories across waypoints.
+29. **`repeatable`**: finite repeat count (`RepeatMode.Restart` / `Reverse`,
+    `StartOffset`) that must settle after `N` cycles.
+30. **`infiniteRepeatable`**: infinite `Restart` / `Reverse` loops with
+    `StartOffset` phase shifts.
+31. **`snap` (`delayMillis`)**: delayed instant state jump (zero intermediate
+    frames before `delayMillis`, sudden jump at `delayMillis`).
+
+### 5. Layout, list, and shared-element animations
+
+32. **`Modifier.animateContentSize`**: automatic container bounds animation on
+    child size change (112 uses in `ImageToolbox`; `LocationTrackingView` in
+    `Home Assistant`).
+33. **`LazyItemScope.animateItem`** (`fadeInSpec`, `placementSpec`,
+    `fadeOutSpec`): item insertion, removal, and reordering in `LazyColumn`,
+    `LazyRow`, and `LazyVerticalGrid` (69 uses in `ImageToolbox`; `SsidView` in
+    `Home Assistant`).
+34. **`LookaheadScope` + `Modifier.animateBounds`**: lookahead-driven layout
+    repositioning and size morphing.
+35. **`SharedTransitionLayout` + `Modifier.sharedElement`**: hero element
+    position/size/clip morph across destinations or `AnimatedContent` states.
+36. **`SharedTransitionLayout` + `Modifier.sharedBounds`**: container transform
+    morphing bounds and crossfading content.
+37. **`NavHost` screen transitions** (`enterTransition`, `exitTransition`,
+    `popEnterTransition`, `popExitTransition`): full-screen route transitions.
+
+### 6. Graphics-layer and draw-phase animations
+
+38. **`Modifier.graphicsLayer { alpha = ... }`**: draw-phase fade without
+    recomposition (e.g., `ImageToolbox`'s `PickFontFamilySheet`, `AlphaNoClip`).
+39. **`Modifier.graphicsLayer { translationX/Y = ... }`**: draw-phase slide,
+    parallax, or shake feedback (`ImageToolbox`'s `SwipeToReveal`, `ToastHost`).
+40. **`Modifier.graphicsLayer { scaleX/Y = ...; transformOrigin = ... }`**:
+    zoom/press-scale feedback.
+41. **`Modifier.graphicsLayer { rotationZ = ... }`**: 2D rotation (compass dial
+    in `Trail Sense`, refresh spinner in `Home Assistant`, image rotation handle
+    in `ImageToolbox`; note rotated drawable observability).
+42. **`Modifier.graphicsLayer { rotationX/Y = ...; cameraDistance = ... }`**:
+    3D perspective flip/tilt.
+43. **`Modifier.graphicsLayer { clip = true; shape = ... }`**: animated corner
+    radius / shape clipping.
+44. **Custom `Canvas` / `drawBehind` / `drawWithCache` / `drawWithContent`
+    animations**: animated brushes, gradients, shimmers, wave/arc strokes, and
+    custom controls (`ImageToolbox`'s `LiquidToggle`, `FluentSwitch`,
+    `OneUISwitch`, `HyperOSSwitch`, `GradientEdge`, `AppBackground`).
+
+### 7. Material 3 and Foundation component motion
+
+45. **`ModalBottomSheet` / `BottomSheetScaffold`**: windowed sheet slide-in,
+    partial-to-full expand, drag-dismiss, and scrim fade (216 uses in
+    `ImageToolbox`; `HAModalBottomSheet` in `Home Assistant`).
+46. **`SnackbarHost` / custom `ToastHost`**: enter/exit transition plus timed
+    auto-dismiss (`Short` 4 s / `Long` 10 s).
+47. **`CircularProgressIndicator` & `LinearProgressIndicator`**: determinate
+    progress transitions and indeterminate continuous rotation/sweep (93 uses in
+    `ImageToolbox`; `ManageControlsView`, `TagReaderScreen` in `Home Assistant`).
+48. **`PullToRefreshBox` / `SwipeRefreshLayout`**: pull-distance indicator
+    scaling/rotation, release snap, and active refresh spinner.
+49. **`SwipeToDismissBox` / `SwipeToReveal` / `AnchoredDraggable`**:
+    gesture-driven anchored drag, threshold crossing, and snap-back/dismiss
+    settle.
+50. **`HorizontalPager` / `VerticalPager`**: swipe drag, fling settle, and
+    page-offset `graphicsLayer` transforms (`ImageToolbox`'s `ImagePager`,
+    `ColorPager`; 14 uses).
+51. **`TopAppBar` / `NestedScroll` collapsing headers**: scroll-coupled height,
+    title scale, and container color interpolation (`TopAppBarScrollBehavior`).
+52. **`Switch` / `Checkbox` / `RadioButton` / `Slider` state animations**: thumb
+    translation, checkmark path draw, and track progress interpolation.
+53. **`TextField` / `OutlinedTextField` & `IndicationNodeFactory` (`ripple`)**:
+    floating label transition, focus indicator width/color, blinking cursor, and
+    touch ripple feedback.
+
+### 8. Vector, asset, interruption, and platform animations
+
+54. **`AnimatedImageVector` / `rememberAnimatedVectorPainter`**: XML
+    `AnimatedVectorDrawable` path morphing and trim-path animations inside
+    Compose.
+55. **Lottie / external vector animation frames**: third-party keyframe assets
+    driven by Compose frame clocks or progress state.
+56. **Mid-flight interruption and retargeting**: triggering a second action
+    while a `spring` or `tween` is still in flight and verifying smooth velocity
+    preservation without flicker or teleportation.
+57. **Predictive Back (`PredictiveBackHandler`)**: gesture-scrubbed back
+    preview scale/translation/corner-radius transitions.
+58. **Hybrid legacy View animations**: `ValueAnimator`, `ObjectAnimator`,
+    `ViewPropertyAnimator`, `TransitionManager`, and `RecyclerView.ItemAnimator`
+    coexisting with Compose animations on mixed screens.
+
 ## TODO entries
 
 Tracked in [TODO.md](TODO.md), "When the oracle is used beyond migrations".
