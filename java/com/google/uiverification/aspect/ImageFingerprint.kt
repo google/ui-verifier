@@ -102,6 +102,22 @@ value class ImageFingerprint(val hex: String) {
     return true
   }
 
+  /**
+   * Whether the interior of the image (all cells strictly inside the outer 1-cell border of the
+   * [GRID] x [GRID] grid) is opaque: every interior cell has alpha at [MAX_LEVEL] (`0xf`, i.e.
+   * average alpha at least 240/255). Distinguishes a solid or rounded-corner opaque fill from a
+   * translucent scrim or a hollow border.
+   */
+  fun isOpaqueInterior(): Boolean {
+    for (cellY in 1 until GRID - 1) {
+      for (cellX in 1 until GRID - 1) {
+        val cell = cellY * GRID + cellX
+        if (level(cell * 4) < MAX_LEVEL) return false
+      }
+    }
+    return true
+  }
+
   private fun level(index: Int): Int = HEX_DIGITS.indexOf(hex[index])
 
   companion object {

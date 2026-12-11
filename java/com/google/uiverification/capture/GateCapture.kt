@@ -26,6 +26,7 @@ import com.google.uiverification.aspect.ExcludedRegionAspect.DeclaredBy
 import com.google.uiverification.aspect.GateFacts
 import com.google.uiverification.aspect.GateRoot
 import com.google.uiverification.aspect.GateView
+import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.NodeOrigin
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.capture.compose.LayoutNodeBridge
@@ -64,13 +65,19 @@ internal object GateCapture {
    * class), or from its root View when it has none, so that the frame a dialog window puts around
    * its content is not judged: a Compose `Dialog` passes, a View `AlertDialog` does not.
    */
-  fun facts(roots: List<View?>, excluded: List<ExcludedClass>, strict: Boolean = false): GateFacts {
+  fun facts(
+    roots: List<View?>,
+    excluded: List<ExcludedClass>,
+    strict: Boolean = false,
+    nodeIds: Map<View, NodeId> = emptyMap(),
+  ): GateFacts {
     val result = ArrayList<GateRoot>()
     for (root in roots) {
       // A target that the seam did not find is not on the screen: it is recorded, so that the gate
       // reports it, and not dropped, which would let the gate judge only the other roots.
       result +=
-        if (root == null) GateRoot(null, null, 0, emptyList()) else walk(root, excluded, strict)
+        if (root == null) GateRoot(null, null, 0, emptyList())
+        else walk(root, excluded, strict, nodeIds[root])
     }
     val windows = ArrayList<GateRoot>()
     val attached = roots.firstOrNull { it?.isAttachedToWindow == true }
@@ -80,14 +87,20 @@ internal object GateCapture {
         // The platform's text toolbar is not code of the app (ScreenCapture.capturedWindows).
         if (ScreenWindows.isFrameworkTextToolbar(window)) continue
         val content = window.root.findViewById<View>(android.R.id.content) ?: window.root
-        windows += walk(content, excluded, strict).copy(window = window.index)
+        windows += walk(content, excluded, strict, nodeIds[content]).copy(window = window.index)
       }
     }
     return GateFacts(result, windows)
   }
 
-  private fun walk(root: View, excluded: List<ExcludedClass>, strict: Boolean): GateRoot {
-    if (!root.isAttachedToWindow) return GateRoot(null, idName(root), 0, emptyList())
+  private fun walk(
+    root: View,
+    excluded: List<ExcludedClass>,
+    strict: Boolean,
+    nodeId: NodeId? = null,
+  ): GateRoot {
+    if (!root.isAttachedToWindow)
+      return GateRoot(null, idName(root), 0, emptyList(), nodeId = nodeId)
     val walk = Walk(root, excluded, strict)
     when {
       isHost(root) -> {
@@ -98,7 +111,7 @@ internal object GateCapture {
         for (index in 0 until root.childCount) walk.judge(root.getChildAt(index), embedded = false)
       }
     }
-    return GateRoot(walk.screenBounds(root), idName(root), walk.hosts, walk.views)
+    return GateRoot(walk.screenBounds(root), idName(root), walk.hosts, walk.views, nodeId = nodeId)
   }
 
   /** One walk under [root], in the window pixels of [root]'s window moved to the screen. */

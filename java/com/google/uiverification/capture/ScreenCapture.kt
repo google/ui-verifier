@@ -59,6 +59,7 @@ import com.google.uiverification.capture.view.ViewTraversal
 import com.google.uiverification.marker.Skip
 import com.google.uiverification.marker.VerifierSkip
 import com.google.uiverification.marker.of
+import java.util.IdentityHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -386,6 +387,14 @@ object ScreenCapture {
       val (collection, collectionItem) = collections[node.id] ?: Pair(false, false)
       nodesWithCollections += node.copy(collection = collection, collectionItem = collectionItem)
     }
+    val viewNodeIds = IdentityHashMap<View, NodeId>()
+    if (migratedRoots.isNotEmpty()) {
+      for ((visitedNode, _) in visited) {
+        if (visitedNode is Node.OfView) {
+          viewNodeIds[visitedNode.viewNode.view] = visitedNode.viewNode.id
+        }
+      }
+    }
     return CaptureResult(
       root.resources.displayMetrics.density,
       ViewCapture.conditions(root.resources.configuration).copy(strict = strict),
@@ -393,7 +402,8 @@ object ScreenCapture {
         aspects,
         nodesWithCollections,
         captureWindows,
-        if (migratedRoots.isEmpty()) null else GateCapture.facts(migratedRoots, excluded, strict),
+        if (migratedRoots.isEmpty()) null
+        else GateCapture.facts(migratedRoots, excluded, strict, viewNodeIds),
         accessibility = a11yNodes?.let { AccessibilitySnapshot(it) },
         selectors = selectorEntries?.let { SelectorSnapshot(it) },
         drawableAlternatives = drawableAlternatives,

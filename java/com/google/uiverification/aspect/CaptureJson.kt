@@ -212,6 +212,7 @@ object CaptureJson {
     put("hosts", root.hosts)
     put("views", JsonArray(root.views.map(::gateViewToJson)))
     put("window", root.window)
+    if (root.nodeId != null) put("nodeId", root.nodeId.value)
   }
 
   private fun gateViewToJson(view: GateView): JsonObject = buildJsonObject {
@@ -244,6 +245,7 @@ object CaptureJson {
       hosts = o.int("hosts"),
       views = o.list("views").map { gateViewFromJson(it.asObject()) },
       window = o.intOrNull("window"),
+      nodeId = o.stringOrNull("nodeId")?.let(::NodeId),
     )
 
   private fun gateViewFromJson(o: JsonObject): GateView {
