@@ -144,6 +144,9 @@ class VerifierCapture(private val rule: ComposeTestRule) {
   /** The scenarios open now: two at once while the gesture fallback tries a retry. */
   private var openScenarios = 0
 
+  /** The display profile currently being captured, or `null` outside [capture]. */
+  private var currentProfile: DisplayProfile? = null
+
   /** Per profile, why its exploration covers less than the screen offers, for its coverage. */
   private val coverageNotes = LinkedHashMap<DisplayProfile, List<String>>()
 
@@ -288,6 +291,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         }
         RuntimeEnvironment.setQualifiers(profile.qualifiers)
         RuntimeEnvironment.setFontScale(profile.fontScale)
+        currentProfile = profile
         // null: a shard of an explore capture other than shard 0, whose replays shard 0 wrote.
         val traced =
           try {
@@ -339,6 +343,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         val first = result.keys.first()
         RuntimeEnvironment.setQualifiers(first.qualifiers)
         RuntimeEnvironment.setFontScale(first.fontScale)
+        currentProfile = first
         val t0 = monotonicMillis()
         val exploration = exploreInCapture(seam, strict)
         logger.info("ui_verification coverage exploration: ${monotonicMillis() - t0} ms")
@@ -381,6 +386,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         }
       }
     } finally {
+      currentProfile = null
       explored = null
       try {
         host.restore(rule)
@@ -1019,11 +1025,13 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     val cuts = ArrayList<String>()
     var dropped = 0
     var limited = 0
+    val previousProfile = currentProfile
     try {
       for ((index, profile) in profiles.withIndex()) {
         if (kept.isEmpty()) break
         RuntimeEnvironment.setQualifiers(profile.qualifiers)
         RuntimeEnvironment.setFontScale(profile.fontScale)
+        currentProfile = profile
         // The steps of every trace, whatever another profile limits: runSuite ignores stepsOn.
         val run = runSuite(seam, kept, strict, extras = extras, factory = { scenario(seam) })
         val result =
@@ -1038,6 +1046,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         limited += result.limitedSteps
       }
     } finally {
+      currentProfile = previousProfile
       val first = profiles.first()
       RuntimeEnvironment.setQualifiers(first.qualifiers)
       RuntimeEnvironment.setFontScale(first.fontScale)
@@ -1406,6 +1415,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     // Connections of the scenarios before, which belong to none of this one's steps.
     val unused = RefusingProxy.installed?.drain()
     seam.seed()
+    currentProfile?.let { seam.onProfileSetup(it) }
     caseSeed?.invoke()
     val context = RuntimeEnvironment.getApplication()
     // ActivityScenario needs the window's first traversal to run during the launch, which a paused
