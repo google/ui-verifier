@@ -560,8 +560,21 @@ class ComposeToComposeEndToEndTest {
   }
 
   @Test
-  fun rotatedDrawableReportsUnverifiedInsteadOfSilentNull() {
-    val report =
+  fun rotatedDrawableMatchesIdenticalAndCatchesColorAndAngleMutants() {
+    val matched =
+      compare(
+        base = {
+          Box(Modifier.size(80.dp).graphicsLayer(rotationZ = 45f).drawBehind { drawRect(BLUE) })
+        },
+        candidate = {
+          Box(Modifier.size(80.dp).graphicsLayer(rotationZ = 45f).drawBehind { drawRect(BLUE) })
+        },
+      )
+    assertWithMessage(ReportText.summary(matched))
+      .that(matched.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    val colorMutant =
       compare(
         base = {
           Box(Modifier.size(80.dp).graphicsLayer(rotationZ = 45f).drawBehind { drawRect(BLUE) })
@@ -570,6 +583,49 @@ class ComposeToComposeEndToEndTest {
           Box(Modifier.size(80.dp).graphicsLayer(rotationZ = 45f).drawBehind { drawRect(RED) })
         },
       )
+    assertWithMessage(ReportText.summary(colorMutant))
+      .that(colorMutant.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+
+    val angleMutant =
+      compare(
+        base = {
+          Box(Modifier.size(80.dp).graphicsLayer(rotationZ = 45f).drawBehind { drawRect(BLUE) })
+        },
+        candidate = {
+          Box(Modifier.size(80.dp).graphicsLayer(rotationZ = 30f).drawBehind { drawRect(BLUE) })
+        },
+      )
+    assertWithMessage(ReportText.summary(angleMutant))
+      .that(angleMutant.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+  }
+
+  @Test
+  fun throwingDrawableReportsUnverifiedInsteadOfSilentNull() {
+    var throwOnCapture = false
+    activity.setContentView(
+      ComposeView(activity).apply {
+        setContent {
+          Box(
+            Modifier.size(80.dp).drawBehind {
+              if (throwOnCapture) throw IllegalStateException("standalone draw failure")
+              drawRect(BLUE)
+            }
+          )
+        }
+      }
+    )
+    val root = activity.window.decorView
+    ScreenSettle.settle(root, { shadowOf(Looper.getMainLooper()).idle() })
+    throwOnCapture = true
+    val candidate =
+      ScreenCapture.capture(
+        root,
+        extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE),
+      )
+    val base = capture { Box(Modifier.size(80.dp).drawBehind { drawRect(BLUE) }) }
+    val report = Diff.diff(base, candidate)
 
     assertWithMessage(ReportText.summary(report))
       .that(report.developerVerdict)
