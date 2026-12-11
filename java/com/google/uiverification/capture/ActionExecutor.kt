@@ -239,29 +239,31 @@ object ActionExecutor {
       awaitIdle()
       followed.advance(ms)
     }
-    if (isTouch(action)) {
+    val isInterrupt = action is UiAction.Interrupt
+    val effective = if (action is UiAction.Interrupt) action.action else action
+    if (!isInterrupt && isTouch(effective)) {
       val wait = touchWait(clock.lastTouchEndMs, SystemClock.uptimeMillis())
       if (wait > 0) followed.advance(wait)
     }
     // Every action but PressBack has a target.
-    val target = action.target ?: return executePressBack(root, followed.idleAtCurrentTime)
+    val target = effective.target ?: return executePressBack(root, followed.idleAtCurrentTime)
     // A click or a long click names, among several matches a finger can touch, the one that takes
     // it (TargetResolver.resolve): the same rule on both screens and in the explorer.
-    val takes = action.takenAction()
+    val takes = effective.takenAction()
     val lookup = TargetResolver.resolve(root, target, adapters, excluded, strict, takes)
     val resolved =
       lookup.target
         ?: return ActionExecutionResult(
-          if (notApplicable(root, action, lookup, adapters, excluded, strict)) {
+          if (notApplicable(root, effective, lookup, adapters, excluded, strict)) {
             TargetResolution.NOT_APPLICABLE
           } else {
             lookup.resolution
           }
         )
-    return when (action) {
+    return when (effective) {
       is UiAction.SetText ->
         executeOnField(root, resolved, followed) { node, idle ->
-          setText(node, action.text, idle)
+          setText(node, effective.text, idle)
           null
         }
       is UiAction.PerformImeAction ->
@@ -272,7 +274,7 @@ object ActionExecutor {
       is UiAction.Drag ->
         executeGesture(
           root,
-          action,
+          effective,
           resolved,
           adapters,
           followed,
@@ -282,8 +284,8 @@ object ActionExecutor {
           strict,
           extras,
         )
-      else -> executeTouch(root, action, resolved, followed, heldFrame)
-    }.also { if (isTouch(action)) clock.lastTouchEndMs = SystemClock.uptimeMillis() }
+      else -> executeTouch(root, effective, resolved, followed, heldFrame)
+    }.also { if (isTouch(effective)) clock.lastTouchEndMs = SystemClock.uptimeMillis() }
   }
 
   /**
@@ -352,6 +354,7 @@ object ActionExecutor {
       is UiAction.SetText,
       is UiAction.PerformImeAction,
       is UiAction.PressBack -> false
+      is UiAction.Interrupt -> isTouch(action.action)
     }
 
   /**

@@ -29,7 +29,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * The screenshots of two captures side by side, as an HTML page for developers (docs/screenshots.md).
+ * The screenshots of two captures side by side, as an HTML page for developers
+ * (docs/screenshots.md).
  *
  * **Tree.** The traces of a profile share their first steps: `swipe item1, long click item2` and
  * `swipe item1, click item2` both start with `swipe item1`. The page shows each distinct prefix of
@@ -453,6 +454,7 @@ object ScreenshotReport {
         "swipe ${action.direction.name.lowercase(Locale.ROOT)} ${target(action.target)}"
       is UiAction.Drag -> "drag ${target(action.target)} by ${offset(action.drag)}"
       is UiAction.PressBack -> "press Back"
+      is UiAction.Interrupt -> "after ${action.afterMs} ms, ${label(action.action)}"
     }
 
   /** How far [drag] moves: by rows of the list ([DragSpec.dyRows]) or by dp. */

@@ -239,6 +239,26 @@ sealed interface UiAction {
     override val target: UiTarget?
       get() = null
   }
+
+  /**
+   * Dispatches [action] mid-flight, exactly [afterMs] milliseconds after the preceding step's
+   * action (or the opening screen's launch when this is step 0), without waiting for the preceding
+   * animation to settle. Used to verify mid-flight animation interruption and retargeting.
+   */
+  data class Interrupt(val afterMs: Long, val action: UiAction) : UiAction {
+    init {
+      require(afterMs in 0L..MAX_AFTER_MS) { "afterMs must be in 0..$MAX_AFTER_MS: $afterMs" }
+      require(action !is Interrupt) { "Interrupt cannot wrap another Interrupt" }
+    }
+
+    override val target: UiTarget?
+      get() = action.target
+
+    companion object {
+      /** Maximum mid-flight delay accepted by [Interrupt], matching `ScreenSettle`. */
+      const val MAX_AFTER_MS = 600_000L
+    }
+  }
 }
 
 /**
@@ -616,5 +636,6 @@ fun UiAction.takenAction(): AffordanceAspect.Action? =
   when (this) {
     is UiAction.Click -> AffordanceAspect.Action.CLICK
     is UiAction.LongClick -> AffordanceAspect.Action.LONG_CLICK
+    is UiAction.Interrupt -> action.takenAction()
     else -> null
   }
