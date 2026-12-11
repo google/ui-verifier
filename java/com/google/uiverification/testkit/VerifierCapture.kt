@@ -525,28 +525,34 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     extras: CaptureExtras = CaptureExtras.NONE,
   ): ProfileRun? {
     val factory = { scenario(seam) }
-    val screen =
+    val screenRun =
       TraceRunner.run(
-          SCREEN,
-          emptyList(),
-          seam.adapters(),
-          clock,
-          framePending = ::framePending,
-          excluded = seam.excludedClasses(),
-          strict = strict,
-          extras = extras,
-          imageCandidates = seam.imageCandidates(),
-          awaitIdle = seam::awaitIdle,
-          scenarioFactory = factory,
-        )
-        .initial
+        SCREEN,
+        emptyList(),
+        seam.adapters(),
+        clock,
+        framePending = ::framePending,
+        excluded = seam.excludedClasses(),
+        strict = strict,
+        extras = extras,
+        imageCandidates = seam.imageCandidates(),
+        awaitIdle = seam::awaitIdle,
+        scenarioFactory = factory,
+      )
+    val screen = screenRun.initial
+    val screenOpeningException = screenRun.openingException
     val rootHash = ScreenAnalysis(screen).abstractState().hash
     val handTraces = handTraces(seam, profile)
     val shots = screenshotSink(File(dir, profile.name), extras, shard)
     if (!seam.autoTraces) {
       val suite = runSuite(seam, handTraces, strict, shard, extras, factory, shots)
       return ProfileRun(
-        ProfileCaptures(screen, suite.traces, suite.pruned),
+        ProfileCaptures(
+          screen,
+          suite.traces,
+          suite.pruned,
+          screenOpeningException = screenOpeningException,
+        ),
         shard,
         handTraces.map { it.name },
       )
@@ -570,7 +576,13 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         AutoTracesJson.read(baselineTraceFile.readText(), expectedRootHash = expectedHash).traces
       val all = handTraces + auto
       val suite = runSuite(seam, all, strict, shard, extras, factory, shots)
-      val captures = ProfileCaptures(screen, suite.traces, suite.pruned)
+      val captures =
+        ProfileCaptures(
+          screen,
+          suite.traces,
+          suite.pruned,
+          screenOpeningException = screenOpeningException,
+        )
       return ProfileRun(captures, shard, all.map { it.name })
     }
     check(baselineDir == null) {
@@ -586,6 +598,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         profile,
         reuse,
         screen,
+        screenOpeningException,
         rootHash,
         strict,
         extras,
@@ -687,7 +700,13 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     }
     parallel?.writeDone(EXPLORE)
     return ProfileRun(
-      ProfileCaptures(screen, baseline, suitePruned, nondeterminism),
+      ProfileCaptures(
+        screen,
+        baseline,
+        suitePruned,
+        nondeterminism,
+        screenOpeningException = screenOpeningException,
+      ),
       shard = null,
       suiteTraceNames = (handTraces + keptAuto).map { it.name },
     )
@@ -1042,6 +1061,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     profile: DisplayProfile,
     reuse: Explored,
     screen: CaptureResult,
+    screenOpeningException: String?,
     rootHash: String,
     strict: Boolean,
     extras: CaptureExtras,
@@ -1114,7 +1134,13 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     coverageNotes[profile] = replayNotes
     parallel?.writeDone(REPLAY)
     return ProfileRun(
-      ProfileCaptures(screen, settled.baseline, settled.pruned, nondeterminism),
+      ProfileCaptures(
+        screen,
+        settled.baseline,
+        settled.pruned,
+        nondeterminism,
+        screenOpeningException = screenOpeningException,
+      ),
       shard = null,
       suiteTraceNames = keptSuite.map { it.name },
     )
@@ -1654,6 +1680,42 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     const val SCREEN = "screen"
 
     /**
+     * Fails with a clear [AssertionError] when, for any profile in [captures], either every
+     * captured trace threw an exception while opening (`TraceCapture.openingException`), or the
+     * profile has no traces and the screen capture itself threw while opening
+     * ([ProfileCaptures.screenOpeningException]).
+     *
+     * [VerifierCaptureTest.capture] calls this automatically; tests that invoke
+     * [VerifierCapture.capture] directly (for example Hilt tests) can call this helper after
+     * capturing so a broken classpath or seam does not report a green capture run.
+     */
+    fun checkOpened(captures: Map<DisplayProfile, ProfileCaptures>) {
+      val failedProfiles = ArrayList<String>()
+      var sample: String? = null
+      var totalFailedTraces = 0
+      var failedScreenOnly = false
+      for ((profile, capture) in captures) {
+        if (capture.traces.isNotEmpty() && capture.traces.all { it.openingException != null }) {
+          failedProfiles += "${profile.name} (${capture.traces.size} trace(s))"
+          totalFailedTraces += capture.traces.size
+          if (sample == null) sample = capture.traces.first().openingException
+        } else if (capture.traces.isEmpty() && capture.screenOpeningException != null) {
+          failedProfiles += "${profile.name} (screen)"
+          failedScreenOnly = true
+          if (sample == null) sample = capture.screenOpeningException
+        }
+      }
+      if (failedProfiles.isNotEmpty()) {
+        val summary =
+          if (totalFailedTraces > 0) "all $totalFailedTraces trace(s) threw while opening"
+          else if (failedScreenOnly) "screen capture threw while opening" else "opening failed"
+        throw AssertionError(
+          "Capture failed: $summary in ${failedProfiles.joinToString(", ")} (first: $sample)"
+        )
+      }
+    }
+
+    /**
      * The system property that selects the auto-trace mode of a seam with [VerifierSeam.autoTraces]
      * : [EXPLORE] explores the (legacy) screen and writes `autotraces.json`; any other value
      * replays persisted traces (docs/trace_explorer.md).
@@ -1991,24 +2053,8 @@ abstract class VerifierCaptureTest {
      * threw an exception while opening (`TraceCapture.openingException`), so a broken classpath or
      * seam does not report a green capture run.
      */
-    internal fun checkOpened(captures: Map<DisplayProfile, ProfileCaptures>) {
-      val failedProfiles = ArrayList<String>()
-      var sample: String? = null
-      var totalFailedTraces = 0
-      for ((profile, capture) in captures) {
-        if (capture.traces.isNotEmpty() && capture.traces.all { it.openingException != null }) {
-          failedProfiles += "${profile.name} (${capture.traces.size} trace(s))"
-          totalFailedTraces += capture.traces.size
-          if (sample == null) sample = capture.traces.first().openingException
-        }
-      }
-      if (failedProfiles.isNotEmpty()) {
-        throw AssertionError(
-          "Capture failed: all $totalFailedTraces trace(s) threw while opening in " +
-            "${failedProfiles.joinToString(", ")} (first: $sample)"
-        )
-      }
-    }
+    internal fun checkOpened(captures: Map<DisplayProfile, ProfileCaptures>) =
+      VerifierCapture.checkOpened(captures)
 
     /** The system property that names the directory to write the captures to. */
     const val OUTPUT_DIRECTORY_PROPERTY = "ui_verification.output_dir"

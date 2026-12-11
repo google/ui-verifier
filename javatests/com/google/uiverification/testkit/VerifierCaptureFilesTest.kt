@@ -127,6 +127,20 @@ class VerifierCaptureFilesTest {
       assertThrows(AssertionError::class.java) { VerifierCaptureTest.checkOpened(mixedProfiles) }
     assertThat(mixedError.message).contains(secondProfile.name)
     assertThat(mixedError.message).contains("tablet-only crash")
+
+    // Screen-only captures (no traces) that threw while opening must also fail checkOpened.
+    val brokenScreenOnly =
+      mapOf(
+        COMPACT to
+          original.copy(
+            traces = emptyList(),
+            screenOpeningException = "java.lang.IllegalStateException: missing Hilt binding",
+          )
+      )
+    val screenError =
+      assertThrows(AssertionError::class.java) { VerifierCapture.checkOpened(brokenScreenOnly) }
+    assertThat(screenError.message).contains("screen capture threw while opening")
+    assertThat(screenError.message).contains("missing Hilt binding")
   }
 
   @Test

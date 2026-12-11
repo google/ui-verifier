@@ -44,12 +44,16 @@ import kotlinx.serialization.json.put
  * @property pruned the names of the traces left out because they are a prefix of another trace.
  * @property nondeterminism what differed between two replays of the traces on the legacy app, for a
  *   legacy capture that replayed them twice ([LegacyNondeterminism.FILE]), or `null`.
+ * @property screenOpeningException the exception thrown while opening the screen-only capture
+ *   (in-memory diagnostic for [VerifierCapture.checkOpened]), or `null` when opening succeeded or
+ *   when read from disk.
  */
 data class ProfileCaptures(
   val screen: CaptureResult,
   val traces: List<TraceCapture> = emptyList(),
   val pruned: List<String> = emptyList(),
   val nondeterminism: LegacyNondeterminism? = null,
+  val screenOpeningException: String? = null,
 )
 
 /**
