@@ -187,6 +187,11 @@ object TraceJson {
         action.drag.dyRows?.let { put("dyRows", finite(it)) }
       }
       UiAction.PressBack -> put("kind", "pressBack")
+      is UiAction.Interrupt -> {
+        put("kind", "interrupt")
+        put("afterMs", action.afterMs)
+        put("action", actionToJson(action.action))
+      }
     }
   }
 
@@ -228,6 +233,8 @@ object TraceJson {
             ),
         )
       "pressBack" -> UiAction.PressBack
+      "interrupt" ->
+        UiAction.Interrupt(afterMs = o.long("afterMs"), action = actionFromJson(o.obj("action")))
       else -> throw IllegalArgumentException("Unknown action kind '$kind'")
     }
 
@@ -363,6 +370,9 @@ object TraceJson {
     return numberContent(value, key).toLongOrNull()
       ?: throw IllegalArgumentException("Field '$key' is not a 64-bit integer: $value")
   }
+
+  private fun JsonObject.long(key: String): Long =
+    longOrNull(key) ?: throw IllegalArgumentException("Field '$key' is missing or null")
 
   private fun JsonObject.float(key: String): Float =
     floatOrNull(key) ?: throw IllegalArgumentException("Field '$key' is missing or null")

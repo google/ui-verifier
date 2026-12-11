@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -89,6 +90,7 @@ import com.google.uiverification.capture.FrameSampling
 import com.google.uiverification.capture.TraceScenario
 import com.google.uiverification.diff.FrameDiff
 import com.google.uiverification.diff.StepFrames
+import com.google.uiverification.diff.TraceDiff
 import com.google.uiverification.diff.Verdict
 import kotlin.math.roundToInt
 import org.junit.After
@@ -599,6 +601,105 @@ class AnimationCornerCaseExperimentTest {
   }
 
   // ---------------------------------------------------------------------------
+  // 5a. Mid-flight interruption and retargeting (step 0 interrupted at +120 ms)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp5a_midFlightInterruptionAndRetargeting_matchedAndMutants() {
+    val toggle = UiAction.Click(UiTarget(text = "Toggle"))
+    val actions = listOf(toggle, UiAction.Interrupt(120L, toggle))
+
+    val base1 =
+      capture(actions) {
+        interruptibleSlideScreen(it, forwardMs = 400, reverseMs = 400, snapReverse = false)
+      }
+    val base2 =
+      capture(actions) {
+        interruptibleSlideScreen(it, forwardMs = 400, reverseMs = 400, snapReverse = false)
+      }
+    val fasterReverseMutant =
+      capture(actions) {
+        interruptibleSlideScreen(it, forwardMs = 400, reverseMs = 160, snapReverse = false)
+      }
+    val snapReverseMutant =
+      capture(actions) {
+        interruptibleSlideScreen(it, forwardMs = 400, reverseMs = 400, snapReverse = true)
+      }
+
+    // Step 0 captured strictly mid-flight at +120 ms (between 0 px start and 320 px full target).
+    val step0Left = textLeft(checkNotNull(base1.steps[0].settled).state.aspects, PANEL)
+    val step1Left = textLeft(checkNotNull(base1.steps[1].settled).state.aspects, PANEL)
+    println(
+      "[EXP5A-INTERRUPT] step0Left=$step0Left (frames=${base1.steps[0].frames.size}), " +
+        "step1Left=$step1Left (frames=${base1.steps[1].frames.size})"
+    )
+    assertThat(step0Left).isNotNull()
+    assertThat(step0Left!!).isGreaterThan(0)
+    assertThat(step0Left).isLessThan(320)
+    assertThat(step1Left).isEqualTo(0)
+
+    // Matched pair: TraceDiff MATCHED and FrameDiff has zero differences across both steps.
+    assertThat(TraceDiff.diff(base1, base2).developerVerdict).isEqualTo(Verdict.MATCHED)
+    val matchedFrames = FrameDiff.diff(listOf(base1), listOf(base2))
+    assertThat(matchedFrames.map { it.step }).containsExactly(0, 1).inOrder()
+    for (s in matchedFrames) {
+      assertThat(s.firstDifference).isNull()
+    }
+
+    // Mutant A (different retarget duration): step 0 matches, step 1 caught!
+    val diffDuration = FrameDiff.diff(listOf(base1), listOf(fasterReverseMutant))
+    val durStep0 = diffDuration.single { it.step == 0 }
+    val durStep1 = diffDuration.single { it.step == 1 }
+    println(
+      "[EXP5A-INTERRUPT] mutantDuration: step0Diff=${durStep0.firstDifference?.offsetMs}, " +
+        "step1Diff=${durStep1.firstDifference?.offsetMs}"
+    )
+    assertThat(durStep0.firstDifference).isNull()
+    assertThat(durStep1.firstDifference).isNotNull()
+
+    // Mutant B (snap/jump back instead of smooth retarget): step 0 matches, step 1 caught!
+    val diffSnap = FrameDiff.diff(listOf(base1), listOf(snapReverseMutant))
+    val snapStep0 = diffSnap.single { it.step == 0 }
+    val snapStep1 = diffSnap.single { it.step == 1 }
+    println(
+      "[EXP5A-INTERRUPT] mutantSnap: step0Diff=${snapStep0.firstDifference?.offsetMs}, " +
+        "step1Diff=${snapStep1.firstDifference?.offsetMs}"
+    )
+    assertThat(snapStep0.firstDifference).isNull()
+    assertThat(snapStep1.firstDifference).isNotNull()
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5b. Mid-flight interruption of opening/entry animation (step 0 = Interrupt)
+  // ---------------------------------------------------------------------------
+
+  @Test
+  fun exp5b_midFlightInterruptionOfEntryAnimation() {
+    val actions = listOf(UiAction.Interrupt(96L, UiAction.Click(UiTarget(text = "Cancel"))))
+    val base1 = capture(actions) { interruptibleEntryScreen(it, exitDurationMs = 300) }
+    val base2 = capture(actions) { interruptibleEntryScreen(it, exitDurationMs = 300) }
+    val mutant = capture(actions) { interruptibleEntryScreen(it, exitDurationMs = 100) }
+
+    println(
+      "[EXP5B-ENTRY_INTERRUPT] initialFrames=${base1.initialFrames.map { it.offsetMs }}, " +
+        "step0Frames=${base1.steps.single().frames.map { it.offsetMs }}"
+    )
+    assertThat(base1.initialFrames).isNotEmpty()
+    for (frame in base1.initialFrames) {
+      assertThat(frame.offsetMs).isAtMost(96L)
+    }
+    assertThat(TraceDiff.diff(base1, base2).developerVerdict).isEqualTo(Verdict.MATCHED)
+    val matchedFrames = FrameDiff.diff(listOf(base1), listOf(base2))
+    assertThat(matchedFrames.map { it.step }).containsExactly(FrameDiff.OPENING, 0).inOrder()
+    for (s in matchedFrames) {
+      assertThat(s.firstDifference).isNull()
+    }
+    val diffMutant = FrameDiff.diff(listOf(base1), listOf(mutant))
+    assertThat(diffMutant.single { it.step == FrameDiff.OPENING }.firstDifference).isNull()
+    assertThat(diffMutant.single { it.step == 0 }.firstDifference).isNotNull()
+  }
+
+  // ---------------------------------------------------------------------------
   // Helpers & Test Screens
   // ---------------------------------------------------------------------------
 
@@ -1013,6 +1114,57 @@ class AnimationCornerCaseExperimentTest {
           ) {
             Text(PANEL)
           }
+        }
+      }
+    )
+
+  private fun interruptibleSlideScreen(
+    activity: ComponentActivity,
+    forwardMs: Int,
+    reverseMs: Int,
+    snapReverse: Boolean,
+  ): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var expanded by remember { mutableStateOf(false) }
+        val spec =
+          if (expanded) {
+            tween<Dp>(forwardMs, easing = LinearEasing)
+          } else if (snapReverse) {
+            snap()
+          } else {
+            tween<Dp>(reverseMs, easing = LinearEasing)
+          }
+        val offsetX by
+          animateDpAsState(
+            targetValue = if (expanded) 160.dp else 0.dp,
+            animationSpec = spec,
+            label = "retargetX",
+          )
+        Column {
+          Text("Toggle", Modifier.clickable { expanded = !expanded })
+          Text(PANEL, Modifier.offset(x = offsetX))
+        }
+      }
+    )
+
+  private fun interruptibleEntryScreen(
+    activity: ComponentActivity,
+    exitDurationMs: Int,
+  ): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        var entered by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { entered = true }
+        val offsetX by
+          animateDpAsState(
+            targetValue = if (entered) 0.dp else 160.dp,
+            animationSpec = tween(if (entered) 400 else exitDurationMs, easing = LinearEasing),
+            label = "entryX",
+          )
+        Column {
+          Text("Cancel", Modifier.clickable { entered = false })
+          Text(PANEL, Modifier.offset(x = offsetX))
         }
       }
     )

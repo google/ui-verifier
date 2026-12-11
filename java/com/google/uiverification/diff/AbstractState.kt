@@ -137,6 +137,7 @@ enum class ActionKind(val wireName: String) {
         is UiAction.PerformImeAction -> IME
         is UiAction.Drag -> DRAG
         is UiAction.PressBack -> BACK
+        is UiAction.Interrupt -> of(action.action)
         is UiAction.SetText -> forEditValue(action.text)
         is UiAction.Swipe ->
           when (action.direction) {

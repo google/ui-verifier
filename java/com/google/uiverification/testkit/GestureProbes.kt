@@ -181,7 +181,8 @@ object GestureProbes {
       }
       is UiAction.SetText,
       is UiAction.PerformImeAction,
-      UiAction.PressBack -> emptyList()
+      UiAction.PressBack,
+      is UiAction.Interrupt -> emptyList()
     }
 
   /** Whether [target] names a field: by its role, or by a hint, which only fields show. */
