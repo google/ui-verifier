@@ -135,6 +135,8 @@ data class CaptureWindow(val index: Int, val bounds: PxRect, val type: Int?, val
  *   (`-Dui_verification.accessibility=true`), or `null`.
  * @property selectors the test selector snapshot, recorded only when enabled
  *   (`-Dui_verification.test_selectors=true`), or `null`.
+ * @property drawableAlternatives optional OR-alternative drawable groupings referencing
+ *   [DrawableAspect]s in [aspects] (see [DrawableAlternative]).
  */
 data class ScreenState(
   val aspects: List<Aspect>,
@@ -143,7 +145,25 @@ data class ScreenState(
   val gate: GateFacts? = null,
   val accessibility: AccessibilitySnapshot? = null,
   val selectors: SelectorSnapshot? = null,
+  val drawableAlternatives: List<DrawableAlternative> = emptyList(),
 ) {
+  init {
+    val claimed = HashSet<Int>()
+    for (alternative in drawableAlternatives) {
+      for (index in alternative.memberIndices) {
+        require(index in aspects.indices) {
+          "DrawableAlternative member index $index out of range 0..${aspects.lastIndex}"
+        }
+        require(aspects[index] is DrawableAspect) {
+          "DrawableAlternative member index $index is not a DrawableAspect: ${aspects[index]}"
+        }
+        require(claimed.add(index)) {
+          "DrawableAlternative member index $index belongs to more than one alternative"
+        }
+      }
+    }
+  }
+
   /** Returns the aspects of type [T], in capture order. */
   inline fun <reified T : Aspect> aspectsOf(): List<T> = aspects.filterIsInstance<T>()
 
