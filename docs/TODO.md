@@ -294,10 +294,25 @@ cataloged in
     3.  `Diff.compareComposeDrawables` runs Round 1 (similar 1:1) → symmetric
         OR-alternative resolution (`N-vs-1` and `1-vs-N`) → Round 2 overlap
         fallback → unpaired reporting.
+    4.  **Budget (R5, verified)**: measured on Robolectric `GraphicsMode.NATIVE`
+        (`w400dp-h800dp-xhdpi`, 5 warmup + 20 timed captures) and across 76 real
+        OSS capture JSONs (`Home Assistant`, `Thunderbird`, `Trail Sense`,
+        `Wikipedia`, 1,718 states):
+        *   View-to-Compose (`comparison = null`): **0 ms / 0 B** OR and
+            perimeter overhead (`+0.22 ms` / `+0.4%` for `BorderModifierNode`
+            unwrapping on a typical settings screen).
+        *   Typical Compose-to-Compose settings screen (5 multi-draw nodes):
+            `+3.56 ms` (`+4.3%`, `83.20 ms -> 86.76 ms`) capture median,
+            `+7.2 KB` (`+25.6%`) JSON; `PerimeterFingerprint` alone adds
+            `+4.94%` on real OSS `screen.json` and `+5.12%` on `traces.json`.
+        *   Dense 24-card Compose-to-Compose stress screen (24 multi-draw
+            cards): `+25.43 ms` total (`+15.78 ms` pure OR + perimeter,
+            `~0.66 ms` per multi-draw card), `+26.4 KB` JSON — well within R5.
 *   **Remaining future extensions (open):**
     1.  **N-vs-M composite-vs-composite / partial contiguous intervals** (e.g.,
         3 modifiers refactored into `2 + 1` or `2` refactored into `2` different
-        splits).
+        splits; 0 occurrences of `N >= 3` chains found across 10,203 Kotlin
+        files in 5 OSS apps).
     2.  **Unmerged `SemanticsAspect` splitting** across extracted child
         composables (and additional semantic properties such as `Selected`,
         `Heading`, `LiveRegion`, `Error`, `isClearingSemantics`).
@@ -307,9 +322,6 @@ cataloged in
     4.  **[TODO: Tolerate a one-pixel difference of a small image's ink box](#tolerate-a-one-pixel-difference-of-a-small-images-ink-box)**
         ([limitation.md](limitation.md#a-one-pixel-difference-of-a-small-icons-ink-box))
         via per-candidate 1 px-padded union box OR.
-    5.  **Budget (R5)**: measure Compose-side capture latency and JSON size
-        overhead on real OSS screens (`ImageToolbox`, `Home Assistant`) to
-        confirm `1-or-N` stays within the performance budget.
 
 ### Scope Compose-to-Compose strictness on hybrid View + Compose screens
 
