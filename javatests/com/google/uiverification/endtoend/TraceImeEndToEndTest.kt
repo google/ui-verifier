@@ -17,12 +17,15 @@
 package com.google.uiverification.endtoend
 
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -33,6 +36,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +50,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -53,8 +59,12 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.google.uiverification.aspect.Fact
 import com.google.uiverification.aspect.UiAction
 import com.google.uiverification.aspect.UiTarget
+import com.google.uiverification.capture.CaptureExtras
 import com.google.uiverification.capture.TraceScenario
+import com.google.uiverification.diff.AffordanceDiff
+import com.google.uiverification.diff.Category
 import com.google.uiverification.diff.ReportText
+import com.google.uiverification.diff.TraceDiff
 import com.google.uiverification.diff.TraceDiffReport
 import com.google.uiverification.diff.Verdict
 import org.junit.After
@@ -226,6 +236,171 @@ class TraceImeEndToEndTest {
     assertMatchedNote(search, text = "Hello", searches = "1")
     assertCaughtNote(searchForNote)
     assertCaughtNote(noteForSearch)
+  }
+
+  /**
+   * Clicking an editable field observes `WindowInsets.Type.ime()` visibility after settling on API
+   * 30+: when both legacy `EditText` and migrated `OutlinedTextField` keep the IME open,
+   * [TraceDiff.IME_VISIBLE] is `MATCHED`; when the migrated screen dismisses the IME, it is a
+   * deciding [Category.BEHAVIOR] `UNMATCHED` failure.
+   */
+  @Test
+  fun clickOnEditableField_recordsImeVisibility_andCatchesMigratedImeDismissal() {
+    val actions = listOf(UiAction.Click(UiTarget(editable = true)))
+
+    val imeExtras = CaptureExtras(imeVisibility = true)
+    val matched =
+      harness.runAndDiff(
+        "ime_open",
+        actions,
+        imeExtras,
+        { viewWithImeInsets(it, imeVisible = true) },
+        { composeOutlinedWithImeInsets(it, imeVisible = true) },
+      )
+    val dismissed =
+      harness.runAndDiff(
+        "ime_dismissed",
+        actions,
+        imeExtras,
+        { viewWithImeInsets(it, imeVisible = true) },
+        { composeOutlinedWithImeInsets(it, imeVisible = false) },
+      )
+
+    val matchedSummary = ReportText.summary(matched)
+    assertWithMessage(matchedSummary).that(matched.stop).isNull()
+    assertWithMessage(matchedSummary)
+      .that(matched.verdict(Category.BEHAVIOR))
+      .isEqualTo(Verdict.MATCHED)
+    val matchedIme = matched.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+    assertWithMessage(matchedSummary).that(matchedIme.verdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(matchedSummary).that(matchedIme.legacy).isEqualTo("true")
+    assertWithMessage(matchedSummary).that(matchedIme.migrated).isEqualTo("true")
+
+    val dismissedSummary = ReportText.summary(dismissed)
+    assertWithMessage(dismissedSummary).that(dismissed.stop).isNull()
+    assertWithMessage(dismissedSummary)
+      .that(dismissed.verdict(Category.BEHAVIOR))
+      .isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage(dismissedSummary)
+      .that(dismissed.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+    val dismissedIme =
+      dismissed.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+    assertWithMessage(dismissedSummary).that(dismissedIme.verdict).isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage(dismissedSummary).that(dismissedIme.category).isEqualTo(Category.BEHAVIOR)
+    assertWithMessage(dismissedSummary).that(dismissedIme.legacy).isEqualTo("true")
+    assertWithMessage(dismissedSummary).that(dismissedIme.migrated).isEqualTo("false")
+  }
+
+  /**
+   * Clicking an editable field retains focus on both legacy `EditText` and migrated
+   * `OutlinedTextField`; when a migrated `OutlinedTextField` immediately loses focus after click
+   * (for example `focusManager.clearFocus()` during a host relayout cycle),
+   * [AffordanceDiff.FOCUSED] flags `UNMATCHED` (`true -> false`).
+   */
+  @Test
+  fun clickOnEditableField_postClickFocusLossMutant_isCaughtByFocusedCheck() {
+    val actions = listOf(UiAction.Click(UiTarget(editable = true)))
+
+    val matched =
+      harness.runAndDiff(
+        "focus_retained",
+        actions,
+        { viewWithImeInsets(it, imeVisible = null) },
+        { composeOutlinedWithImeInsets(it, imeVisible = null, clearFocusOnFocus = false) },
+      )
+    val lostFocus =
+      harness.runAndDiff(
+        "focus_lost",
+        actions,
+        { viewWithImeInsets(it, imeVisible = null) },
+        { composeOutlinedWithImeInsets(it, imeVisible = null, clearFocusOnFocus = true) },
+      )
+
+    val matchedSummary = ReportText.summary(matched)
+    assertWithMessage(matchedSummary).that(matched.stop).isNull()
+    // Under default Robolectric runs without CaptureExtras(imeVisibility = true), imeVisible is
+    // omitted so Robolectric's synthetic false insets do not emit misleading MATCHED checks.
+    assertWithMessage(matchedSummary)
+      .that(matched.steps.single().checks.none { it.dimension == TraceDiff.IME_VISIBLE })
+      .isTrue()
+    val matchedSettled = checkNotNull(matched.steps.single().settledReport)
+    val matchedFocused =
+      matchedSettled.states.flatMap { it.checks }.filter { it.dimension == AffordanceDiff.FOCUSED }
+    assertWithMessage(matchedSummary).that(matchedFocused).isNotEmpty()
+    for (check in matchedFocused) {
+      assertWithMessage(matchedSummary).that(check.verdict).isEqualTo(Verdict.MATCHED)
+    }
+
+    val lostSummary = ReportText.summary(lostFocus)
+    assertWithMessage(lostSummary).that(lostFocus.stop).isNull()
+    assertWithMessage(lostSummary).that(lostFocus.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    val lostSettled = checkNotNull(lostFocus.steps.single().settledReport)
+    val lostFocused =
+      lostSettled.states
+        .flatMap { it.checks }
+        .single { it.dimension == AffordanceDiff.FOCUSED && it.verdict == Verdict.UNMATCHED }
+    assertWithMessage(lostSummary).that(lostFocused.legacy).isEqualTo("true")
+    assertWithMessage(lostSummary).that(lostFocused.migrated).isEqualTo("false")
+  }
+
+  private fun viewWithImeInsets(activity: ComponentActivity, imeVisible: Boolean?): TraceScenario {
+    val edit = field(activity, NOTE)
+    val container =
+      ImeInsetsFrameLayout(activity, imeVisible).apply {
+        setBackgroundColor(AndroidColor.WHITE)
+        addView(edit)
+      }
+    harness.mountView(activity, container)
+    return TraceScenario(root = if (imeVisible != null) container else activity.window.decorView)
+  }
+
+  private fun composeOutlinedWithImeInsets(
+    activity: ComponentActivity,
+    imeVisible: Boolean?,
+    clearFocusOnFocus: Boolean = false,
+  ): TraceScenario {
+    val decor =
+      harness.mountCompose(activity) {
+        var value by remember { mutableStateOf("") }
+        val focusManager = LocalFocusManager.current
+        OutlinedTextField(
+          value = value,
+          onValueChange = { value = it },
+          placeholder = { Text(NOTE) },
+          singleLine = true,
+          modifier =
+            Modifier.size(FIELD_WIDTH_DP.dp, 56.dp).onFocusChanged { state ->
+              if (clearFocusOnFocus && state.isFocused) {
+                focusManager.clearFocus()
+              }
+            },
+        )
+      }
+    if (imeVisible == null) return TraceScenario(root = decor)
+    val content = decor.findViewById<FrameLayout>(android.R.id.content)
+    val composeChild = content.getChildAt(0)
+    content.removeView(composeChild)
+    val wrapper = ImeInsetsFrameLayout(activity, imeVisible).apply { addView(composeChild) }
+    content.addView(wrapper)
+    return TraceScenario(root = wrapper)
+  }
+
+  /**
+   * A container that exposes a synthetic `WindowInsets` with `WindowInsets.Type.ime()` set to
+   * [imeVisible] from [getRootWindowInsets] when non-null, simulating device IME insets under
+   * Robolectric.
+   */
+  private class ImeInsetsFrameLayout(
+    activity: ComponentActivity,
+    private val imeVisible: Boolean?,
+  ) : FrameLayout(activity) {
+    override fun getRootWindowInsets(): WindowInsets? {
+      if (imeVisible == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        return super.getRootWindowInsets()
+      }
+      return WindowInsets.Builder().setVisible(WindowInsets.Type.ime(), imeVisible).build()
+    }
   }
 
   private fun assertMatchedNote(report: TraceDiffReport, text: String, searches: String) {

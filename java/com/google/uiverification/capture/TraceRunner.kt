@@ -18,9 +18,11 @@ package com.google.uiverification.capture
 
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import androidx.compose.runtime.Recomposer
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.Fact
@@ -1007,6 +1009,19 @@ object TraceRunner {
       return notRun(AppExceptions.describe(late))
     }
     val moving = if (settledCapture != null) movingPart(frames, settledCapture) else frames
+    val observeIme = extras.imeVisibility ?: (Build.FINGERPRINT != "robolectric")
+    val imeVisible =
+      if (
+        observeIme &&
+          settled &&
+          result.targetResolved &&
+          result.targetEditable &&
+          (action is UiAction.Click || action is UiAction.SetText)
+      ) {
+        readImeVisible(root)
+      } else {
+        null
+      }
     val step =
       StepCapture(
         action = action,
@@ -1023,6 +1038,7 @@ object TraceRunner {
         settledMs = if (settled) settledMs else null,
         frames = moving,
         gestureFrames = result.gestureFrames.map { FrameCapture(it.offsetMs, it.capture) },
+        imeVisible = imeVisible,
       )
     return StepRun(step, shot, result.gestureFrames.map { it.image }, frames.drop(moving.size))
   }
@@ -1167,6 +1183,24 @@ object TraceRunner {
       if (info.hasPendingWork) return true
     }
     return false
+  }
+
+  /**
+   * Whether the soft keyboard (`WindowInsets.Type.ime()`) is visible on the focused window of
+   * [root] (falling back to [root] itself) on API 30+, or `null` below API 30 or when no
+   * `rootWindowInsets` is attached.
+   */
+  private fun readImeVisible(root: View): Boolean? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    val windows = ScreenWindows.of(root)
+    val focusedRoot = WindowFocus.topFocusable(windows)?.root
+    val insets =
+      if (focusedRoot != null && focusedRoot !== root.rootView) {
+        focusedRoot.rootWindowInsets ?: root.rootWindowInsets
+      } else {
+        root.rootWindowInsets ?: focusedRoot?.rootWindowInsets
+      } ?: return null
+    return insets.isVisible(WindowInsets.Type.ime())
   }
 
   private fun captureStateA(

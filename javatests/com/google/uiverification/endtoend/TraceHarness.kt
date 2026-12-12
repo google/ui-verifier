@@ -204,9 +204,17 @@ class TraceHarness(private val rule: ComposeTestRule) {
     actions: List<UiAction>,
     legacy: (ComponentActivity) -> TraceScenario,
     migrated: (ComponentActivity) -> TraceScenario,
+  ): TraceDiffReport = runAndDiff(name, actions, CaptureExtras.NONE, legacy, migrated)
+
+  fun runAndDiff(
+    name: String,
+    actions: List<UiAction>,
+    extras: CaptureExtras,
+    legacy: (ComponentActivity) -> TraceScenario,
+    migrated: (ComponentActivity) -> TraceScenario,
   ): TraceDiffReport {
-    val legacyCapture = run(name, actions, build = legacy)
-    val migratedCapture = run(name, actions, build = migrated)
+    val legacyCapture = run(name, actions, extras = extras, build = legacy)
+    val migratedCapture = run(name, actions, extras = extras, build = migrated)
     val legacyRead = TraceJson.read(TraceJson.write(legacyCapture))
     val migratedRead = TraceJson.read(TraceJson.write(migratedCapture))
     assertThat(legacyRead).isEqualTo(legacyCapture)

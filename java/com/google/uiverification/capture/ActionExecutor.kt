@@ -141,6 +141,8 @@ class TraceClock(
  *   or drag (`true` for non-gesture actions).
  * @property gestureFrames frames sampled while the pointer moved during a swipe or drag, or empty
  *   when gesture frames were not sampled.
+ * @property targetEditable whether the resolved target of the executed action is an editable text
+ *   field.
  */
 data class ActionExecutionResult(
   val resolution: TargetResolution,
@@ -150,6 +152,7 @@ data class ActionExecutionResult(
   val held: CaptureResult? = null,
   val holdSettled: Boolean = true,
   val gestureFrames: List<GestureFrame> = emptyList(),
+  val targetEditable: Boolean = false,
 ) {
   /** Whether [resolution] is [TargetResolution.RESOLVED]. */
   val targetResolved: Boolean
@@ -408,6 +411,7 @@ object ActionExecutor {
       delivery = TouchDelivery(window.index, route.inside, x, y),
       unverifiedReason = join(unverifiedReasons),
       linkIsLink = link?.isLink,
+      targetEditable = resolved.isEditable,
     )
   }
 
@@ -581,7 +585,11 @@ object ActionExecutor {
     }
     val unverifiedReason = act(resolved.node, clock.idleAtCurrentTime)
     clock.idleAtCurrentTime()
-    return ActionExecutionResult(TargetResolution.RESOLVED, unverifiedReason = unverifiedReason)
+    return ActionExecutionResult(
+      TargetResolution.RESOLVED,
+      unverifiedReason = unverifiedReason,
+      targetEditable = true,
+    )
   }
 
   /**

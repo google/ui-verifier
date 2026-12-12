@@ -103,6 +103,7 @@ object TraceJson {
     if (step.gestureFrames.isNotEmpty()) {
       put("gestureFrames", JsonArray(step.gestureFrames.map(::frameToJson)))
     }
+    if (step.imeVisible != null) put("imeVisible", step.imeVisible)
   }
 
   private fun frameToJson(frame: FrameCapture): JsonObject = buildJsonObject {
@@ -137,6 +138,7 @@ object TraceJson {
       screenshot = o.stringOrNull("screenshot"),
       frames = o.listOrEmpty("frames").map { frameFromJson(it.asObject()) },
       gestureFrames = o.listOrEmpty("gestureFrames").map { frameFromJson(it.asObject()) },
+      imeVisible = o.booleanOrNull("imeVisible"),
     )
 
   /** Serializes [action] as a [JsonObject]. */
