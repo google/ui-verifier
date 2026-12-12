@@ -333,15 +333,18 @@ cataloged in
     affordances, descriptions, and drawables) apply to the `NodeOrigin.VIEW`
     subtrees on that screen as well, unless those Views are explicitly excluded
     via `Exclusions.DEFAULT_CLASSES` or `verifierSkip`.
-*   **How to solve.** Once per-aspect origin filtering is needed for hybrid
-    regression suites, apply Compose-to-Compose deciding rules only to aspects
-    originating from `NodeOrigin.COMPOSE` nodes (keeping `NodeOrigin.VIEW`
-    subtrees under migration report-only rules for affordances, descriptions,
-    and drawables), or require explicit exclusion of embedded Views.
-*   **What to check (R1).** Hybrid screen with a `ComposeView` and a non-excluded
-    `AndroidView`: refactoring only the Compose subtree stays `MATCHED` without
-    false alarms from View-side background drawables, while dropping a Compose
-    `clickable` or `contentDescription` reports `UNMATCHED`.
+*   **Status (implemented).** `Diff.kt` scopes Compose-to-Compose deciding rules
+    for drawables (`compareImages` / `compareComposeDrawables`), affordances,
+    and content descriptions (`compareSemantics`) by `CaptureNode.origin`:
+    aspects from `NodeOrigin.VIEW`, `NodeOrigin.EMBEDDED_VIEW`, and
+    `NodeOrigin.HOST` remain report-only in `unpairedDrawables`, `affordances`,
+    and `descriptions` (matching migration mode), while `NodeOrigin.COMPOSE`
+    (and synthetic states without node origins) decide as before and core
+    aspects (text, images, toggles, enabled/focused states) continue deciding on
+    both toolkits. Verified in `DiffTest` (including `DrawableAlternative`
+    member-index resolution with preceding View drawables) and real-rendering
+    Robolectric tests in `ComposeToComposeEndToEndTest` (embedded `AndroidView`
+    and sibling View + `ComposeView`).
 
 ### Parameterize remaining internal `"legacy"`/`"migrated"` prose in Compose-to-Compose reports
 

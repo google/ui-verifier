@@ -1102,8 +1102,21 @@ report-only only because the reference of a migration is a View screen decide:
 
 Their findings are then findings of the screen (`DiffReport.findings` and
 `probedFindings`), with the declared exclusions honored as for any finding
-that decides, and `DiffReport.affordances`, `descriptions`, and
-`unpairedDrawables` are empty. Reports of a `compose-to-compose` comparison
+that decides. On a hybrid View + Compose screen (a Compose screen embedding an
+`AndroidView`, or a View screen hosting a `ComposeView`), these
+Compose-to-Compose deciding rules are scoped by node origin (`CaptureNode.origin`):
+only aspects from `NodeOrigin.COMPOSE` nodes (or synthetic captures without
+recorded origins) decide on affordances, content descriptions, and drawables,
+while aspects from View nodes (`NodeOrigin.VIEW`, `NodeOrigin.EMBEDDED_VIEW`,
+and `NodeOrigin.HOST`, including window `DecorView` backgrounds and the
+`AndroidView` interop host node's `drawBehind` that paints an embedded View, as
+well as any draw modifiers attached directly to `AndroidView(modifier = ...)`;
+wrap `AndroidView` in a `Box` to keep outer draw modifiers deciding) stay
+report-only in `DiffReport.affordances`, `descriptions`, and
+`unpairedDrawables` as in migration mode. Core aspects (text, images, toggles,
+and enabled/focused states) continue to decide on both View and Compose nodes so
+regressions inside embedded or sibling Views are still caught. Reports of a
+`compose-to-compose` comparison
 label the two sides `base` and `fixed` instead of `legacy` and `migrated`
 (including the HTML screenshot report). The
 capture also decides the layers of the block form `Modifier.graphicsLayer {

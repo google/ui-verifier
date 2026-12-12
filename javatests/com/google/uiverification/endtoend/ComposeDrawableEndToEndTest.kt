@@ -59,6 +59,7 @@ import com.google.uiverification.aspect.CaptureJson
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.DrawableAspect
+import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.capture.CaptureExtras
 import com.google.uiverification.capture.ScreenSettle
 import com.google.uiverification.capture.TextProbe
@@ -112,8 +113,10 @@ class ComposeDrawableEndToEndTest {
       .that(report.developerVerdict)
       .isEqualTo(Verdict.MATCHED)
     assertThat(report.verdict).isEqualTo(Verdict.MATCHED)
-    assertThat(report.unpairedDrawables).isEmpty()
-    assertThat(report.findings.map { it.legacy }.filterIsInstance<DrawableAspect>()).isNotEmpty()
+    // Only the View-origin DecorView window background remains report-only; the Compose drawable
+    // itself is paired and deciding in report.findings.
+    assertThat(report.unpairedDrawables.map { it.nodeId }.toSet()).containsExactly(NodeId("0"))
+    assertThat(report.findings.map { it.legacy }.filterIsInstance<DrawableAspect>()).hasSize(1)
   }
 
   @Test
@@ -251,9 +254,7 @@ class ComposeDrawableEndToEndTest {
     val shape = RoundedCornerShape(12.dp)
     val report =
       compare(
-        base = {
-          Box(Modifier.size(300.dp, 200.dp).drawFilledAndBordered(BLUE, RED, 1.dp, shape))
-        },
+        base = { Box(Modifier.size(300.dp, 200.dp).drawFilledAndBordered(BLUE, RED, 1.dp, shape)) },
         candidate = {
           Box(Modifier.size(300.dp, 200.dp).background(BLUE, shape).border(1.dp, RED, shape))
         },
@@ -340,9 +341,7 @@ class ComposeDrawableEndToEndTest {
     val shape = RoundedCornerShape(12.dp)
     val report =
       compare(
-        base = {
-          Box(Modifier.size(300.dp, 200.dp).drawFilledAndBordered(BLUE, RED, 1.dp, shape))
-        },
+        base = { Box(Modifier.size(300.dp, 200.dp).drawFilledAndBordered(BLUE, RED, 1.dp, shape)) },
         candidate = {
           Box(
             Modifier.size(300.dp, 200.dp).drawWithCache {
