@@ -24,6 +24,7 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import com.google.uiverification.aspect.DisplayProfile
 import kotlin.math.roundToInt
 
 /**
@@ -31,14 +32,29 @@ import kotlin.math.roundToInt
  * `WRAP_CONTENT`) container such as a `BottomSheetDialogFragment`.
  *
  * Launching a reused Fragment standalone inside a full-screen `MATCH_PARENT` `FragmentActivity`
- * hides two classes of migration regressions:
+ * hides three classes of migration regressions:
  * 1. A Compose migration using `Modifier.fillMaxSize()` expands to the full `AT_MOST` bound instead
  *    of wrapping content like a legacy `WRAP_CONTENT` layout, shifting or clipping sibling/sheet
- *    content.
- * 2. A Compose migration adding an opaque root `Surface` / `Modifier.background(...)` paints over
- *    the sheet's surface background instead of inheriting it transparently.
+ *    content (flagged by `Diff.ROOT_HEIGHT`).
+ * 2. A Compose migration adding `Modifier.verticalScroll(...)` when the legacy layout had no
+ *    `ScrollView` scrolls internally instead of expanding the host (flagged by `Diff.ROOT_SCROLL`).
+ * 3. A Compose migration adding an opaque root `Surface` / `Modifier.background(...)` paints over
+ *    the sheet's surface background instead of inheriting it transparently (flagged by
+ *    `Diff.ROOT_BACKGROUND`).
  */
 object ConstrainedHeightHost {
+
+  /**
+   * Default Tier-2 (`screenOnly = true`) [DisplayProfile] for verifying `AT_MOST` / `WRAP_CONTENT`
+   * sizing (such as a `BottomSheetDialogFragment` or embedded card) without running full traces.
+   *
+   * Add to [VerifierSeam.profiles] (for example `DisplayProfile.TWO_TIER +
+   * ConstrainedHeightHost.PROFILE`), track `profile.name == ConstrainedHeightHost.PROFILE.name` in
+   * [VerifierSeam.onProfileSetup], and install [ConstrainedHeightHost.install] in
+   * [VerifierSeam.onLaunched] when active.
+   */
+  val PROFILE: DisplayProfile =
+    DisplayProfile("phone_compact_wrap", 360, 640, "xhdpi", screenOnly = true)
 
   /**
    * Installs a full-screen outer container on [activity] holding an inner [FrameLayout] whose

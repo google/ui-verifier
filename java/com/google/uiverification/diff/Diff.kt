@@ -245,6 +245,20 @@ object Diff {
   const val ROOT_BACKGROUND = "root background"
 
   /**
+   * The screen check of a migrated root whose measured height diverges significantly from its
+   * legacy counterpart (for example `Modifier.fillMaxSize()` expanding to fill a
+   * `MeasureSpec.AT_MOST` host instead of wrapping content).
+   */
+  const val ROOT_HEIGHT = "root height"
+
+  /**
+   * The check of a non-editable scrollable affordance introduced under a migrated root whose legacy
+   * counterpart had no scrollable affordance (for example `Modifier.verticalScroll(...)` added
+   * under an `AT_MOST` host when the legacy layout had no `ScrollView`).
+   */
+  const val ROOT_SCROLL = "root scroll"
+
+  /**
    * Compares [legacy] with [migrated].
    *
    * @param strict ignore every declared exclusion (strict mode, for automated grading where markers
@@ -266,6 +280,9 @@ object Diff {
     val screenChecks = ArrayList(compareConditions(legacy, migrated, strict))
     if (screenChecks.any { it.verdict != Verdict.MATCHED }) {
       return DiffReport(emptyList(), emptyList(), screenChecks, config = config)
+    }
+    if (!migrationLeft) {
+      screenChecks += compareRootHeights(legacy.state, migrated.state, legacy.density)
     }
     val ignore = legacy.conditions.strict
     val tolerances = config.at(legacy.density)
@@ -653,6 +670,9 @@ object Diff {
     for (aspect in legacyUnverified) findings += Finding.unverified(aspect, null, aspect.reason)
     for (aspect in migratedUnverified) findings += Finding.unverified(null, aspect, aspect.reason)
     findings += compareToggles(legacy, migrated, migratedUnverified)
+    if (!composeToCompose && !migrationLeft) {
+      compareRootScrollability(legacyState, migratedState, findings)
+    }
     findings += ExclusionDiff.frames(exclusions, tolerances)
     val kept = ExclusionDiff.apply(legacyState, migratedState, exclusions, findings)
     val unhonored = ExclusionDiff.unhonored(exclusions)
@@ -905,31 +925,119 @@ object Diff {
   )
 
   /**
-   * Detects when a legacy root has no opaque background covering it, while the migrated root paints
-   * an opaque fill (such as `Surface(color = ...)` or `Modifier.background(...)`) covering the root
-   * bounds. Such an opaque fill overrides host window or container backgrounds (for example a
-   * `BottomSheetDialogFragment` surface or a custom black theme).
+   * Compares the measured heights of paired [GateRoot]s when both captures record gate facts.
    *
-   * Uses `GateFacts.roots` when the migrated capture provides them (checking strict descendants of
-   * each host container so the host container's own opaque background, such as
-   * `design_bottom_sheet` or `ConstrainedHeightHost`, does not mask an opaque fill added inside it;
-   * also supporting asymmetric captures where only the migrated side has gate facts or where a
-   * legacy baseline predates `GateRoot.nodeId`), and otherwise falls back to the primary capture
-   * root node. Secondary windows (`GateFacts.windows`, such as tooltips and popups) are excluded
-   * because View framework popups (e.g. `TooltipPopup`) use inset/translucent window frames whereas
-   * Compose popups (e.g. Material 3 `PlainTooltip`) wrap tightly around an opaque `Surface`.
-   * Returns the migrated drawables reported as findings.
+   * Under a `MeasureSpec.AT_MOST` / `WRAP_CONTENT` host (such as a `BottomSheetDialogFragment` or
+   * `ConstrainedHeightHost`), `Modifier.fillMaxSize()` expands the migrated root to the full height
+   * cap while the legacy layout wraps its natural height. Normal View-vs-Compose text and padding
+   * differences are absorbed by [ROOT_HEIGHT_MIN_DELTA_DP] and [ROOT_HEIGHT_RELATIVE_TOLERANCE].
    */
-  private fun compareRootBackgrounds(
+  private fun compareRootHeights(
     legacyState: ScreenState,
     migratedState: ScreenState,
-    allLegacyDrawables: List<DrawableAspect>,
-    allMigratedDrawables: List<DrawableAspect>,
-    unpairedMigratedDrawables: List<DrawableAspect>,
+    density: Float,
+  ): List<Check> {
+    if (density <= 0f) return emptyList()
+    val legacyRoots = legacyState.gate?.roots ?: return emptyList()
+    val migratedRoots = migratedState.gate?.roots ?: return emptyList()
+    val checks = ArrayList<Check>()
+    val count = minOf(legacyRoots.size, migratedRoots.size)
+    for (i in 0 until count) {
+      val lBounds = legacyRoots[i].bounds ?: continue
+      val mBounds = migratedRoots[i].bounds ?: continue
+      if (area(lBounds) <= 0f || area(mBounds) <= 0f) continue
+      val lHeightDp = lBounds.height / density
+      val mHeightDp = mBounds.height / density
+      val deltaDp = kotlin.math.abs(mHeightDp - lHeightDp)
+      val toleranceDp = maxOf(ROOT_HEIGHT_MIN_DELTA_DP, ROOT_HEIGHT_RELATIVE_TOLERANCE * lHeightDp)
+      if (deltaDp > toleranceDp) {
+        checks +=
+          Check(
+            ROOT_HEIGHT,
+            Verdict.UNMATCHED,
+            "${kotlin.math.round(lHeightDp).toInt()}dp",
+            "${kotlin.math.round(mHeightDp).toInt()}dp",
+            Category.COMPONENT,
+          )
+      }
+    }
+    return checks
+  }
+
+  /**
+   * Detects when a legacy root subtree has no non-editable scrollable affordance, while its
+   * migrated counterpart introduces one (for example `Modifier.verticalScroll(...)` added under an
+   * `AT_MOST` host when the legacy layout had no `ScrollView`).
+   *
+   * Editable controls (`Action.EDIT`) are excluded because single-line or multi-line text fields
+   * may report `Action.SCROLL` for internal text panning independently of container scrolling.
+   */
+  private fun compareRootScrollability(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
     findings: MutableList<Finding>,
-  ): Set<DrawableAspect> {
-    val reported = Collections.newSetFromMap(IdentityHashMap<DrawableAspect, Boolean>())
-    if (unpairedMigratedDrawables.isEmpty()) return reported
+  ) {
+    val migratedScrollables = nonEditableScrollables(migratedState.aspects)
+    if (migratedScrollables.isEmpty()) return
+    val legacyScrollables = nonEditableScrollables(legacyState.aspects)
+    val targets = rootTargets(legacyState, migratedState)
+    if (targets.isEmpty()) return
+    val legacyChildren = childrenByParent(legacyState.nodes)
+    val migratedChildren = childrenByParent(migratedState.nodes)
+    val reported = Collections.newSetFromMap(IdentityHashMap<AffordanceAspect, Boolean>())
+    for (target in targets) {
+      val legacyHasScroll =
+        if (target.legacyRootId != null) {
+          val legacySubtree = subtreeIds(target.legacyRootId, legacyChildren, includeRoot = true)
+          legacyScrollables.any { it.nodeId in legacySubtree }
+        } else {
+          legacyScrollables.any { it.bounds.overlapArea(target.legacyBounds) > 0f }
+        }
+      if (legacyHasScroll) continue
+      val migratedSubtree = subtreeIds(target.migratedRootId, migratedChildren, includeRoot = true)
+      for (scrollable in migratedScrollables) {
+        if (scrollable in reported) continue
+        if (scrollable.nodeId in migratedSubtree) {
+          reported += scrollable
+          findings +=
+            Finding(
+              legacy = null,
+              migrated = scrollable,
+              checks =
+                listOf(
+                  Check(
+                    ROOT_SCROLL,
+                    Verdict.UNMATCHED,
+                    "not scrollable",
+                    "scrollable",
+                    Category.COMPONENT,
+                  )
+                ),
+            )
+          break
+        }
+      }
+    }
+  }
+
+  private fun nonEditableScrollables(aspects: List<Aspect>): List<AffordanceAspect> {
+    val result = ArrayList<AffordanceAspect>()
+    for (aspect in aspects) {
+      if (
+        aspect is AffordanceAspect &&
+          AffordanceAspect.Action.SCROLL in aspect.actions &&
+          AffordanceAspect.Action.EDIT !in aspect.actions
+      ) {
+        result += aspect
+      }
+    }
+    return result
+  }
+
+  private fun rootTargets(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
+  ): List<RootBackgroundTarget> {
     val legacyGate = legacyState.gate
     val migratedGate = migratedState.gate
     val targets = ArrayList<RootBackgroundTarget>()
@@ -958,6 +1066,36 @@ object Diff {
           )
       }
     }
+    return targets
+  }
+
+  /**
+   * Detects when a legacy root has no opaque background covering it, while the migrated root paints
+   * an opaque fill (such as `Surface(color = ...)` or `Modifier.background(...)`) covering the root
+   * bounds. Such an opaque fill overrides host window or container backgrounds (for example a
+   * `BottomSheetDialogFragment` surface or a custom black theme).
+   *
+   * Uses `GateFacts.roots` when the migrated capture provides them (checking strict descendants of
+   * each host container so the host container's own opaque background, such as
+   * `design_bottom_sheet` or `ConstrainedHeightHost`, does not mask an opaque fill added inside it;
+   * also supporting asymmetric captures where only the migrated side has gate facts or where a
+   * legacy baseline predates `GateRoot.nodeId`), and otherwise falls back to the primary capture
+   * root node. Secondary windows (`GateFacts.windows`, such as tooltips and popups) are excluded
+   * because View framework popups (e.g. `TooltipPopup`) use inset/translucent window frames whereas
+   * Compose popups (e.g. Material 3 `PlainTooltip`) wrap tightly around an opaque `Surface`.
+   * Returns the migrated drawables reported as findings.
+   */
+  private fun compareRootBackgrounds(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
+    allLegacyDrawables: List<DrawableAspect>,
+    allMigratedDrawables: List<DrawableAspect>,
+    unpairedMigratedDrawables: List<DrawableAspect>,
+    findings: MutableList<Finding>,
+  ): Set<DrawableAspect> {
+    val reported = Collections.newSetFromMap(IdentityHashMap<DrawableAspect, Boolean>())
+    if (unpairedMigratedDrawables.isEmpty()) return reported
+    val targets = rootTargets(legacyState, migratedState)
     if (targets.isEmpty()) return reported
     val legacyChildren = childrenByParent(legacyState.nodes)
     val migratedChildren = childrenByParent(migratedState.nodes)
@@ -1516,6 +1654,12 @@ object Diff {
 
   /** Minimum fraction of root area a drawable must cover to count as a root background fill. */
   private const val ROOT_BACKGROUND_COVERAGE = 0.95f
+
+  /** Minimum root height difference in dp before [ROOT_HEIGHT] flags a divergence. */
+  private const val ROOT_HEIGHT_MIN_DELTA_DP = 48f
+
+  /** Relative root height tolerance as a fraction of the legacy root height. */
+  private const val ROOT_HEIGHT_RELATIVE_TOLERANCE = 0.20f
 
   private fun area(bounds: PxRect): Float = bounds.width * bounds.height
 

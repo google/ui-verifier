@@ -17,12 +17,15 @@
 package com.google.uiverification.diff
 
 import com.google.common.truth.Truth.assertThat
+import com.google.uiverification.aspect.AffordanceAspect
 import com.google.uiverification.aspect.Aspect
 import com.google.uiverification.aspect.CaptureConditions
 import com.google.uiverification.aspect.CaptureJson
 import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.Comparison
 import com.google.uiverification.aspect.DrawableAspect
+import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.GateFacts
 import com.google.uiverification.aspect.GateRoot
 import com.google.uiverification.aspect.ImageFingerprint
@@ -31,6 +34,7 @@ import com.google.uiverification.aspect.NodeOrigin
 import com.google.uiverification.aspect.ProbedState
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.ScreenState
+import com.google.uiverification.marker.Skip
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -396,6 +400,321 @@ class RootBackgroundDiffTest {
     val roundTripped = CaptureJson.read(CaptureJson.write(original))
 
     assertThat(roundTripped.state.gate?.roots?.single()?.nodeId).isEqualTo(NodeId("0/1"))
+  }
+
+  @Test
+  fun rootHeight_withinTolerance_isMatched() {
+    // 240dp vs 270dp at density 2f: 30dp delta <= max(48dp, 20% * 240dp = 48dp).
+    val legacyBounds = PxRect(0f, 0f, 720f, 480f)
+    val migratedBounds = PxRect(0f, 0f, 720f, 540f)
+    val legacy =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, legacyBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(listOf(GateRoot(legacyBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, migratedBounds, origin = NodeOrigin.HOST)),
+        gate =
+          GateFacts(
+            listOf(GateRoot(migratedBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))
+          ),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.screenChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
+  }
+
+  @Test
+  fun rootHeight_beyondTolerance_isUnmatchedComponent() {
+    // 240dp vs 400dp at density 2f: 160dp delta > max(48dp, 48dp).
+    val legacyBounds = PxRect(0f, 800f, 720f, 1280f)
+    val migratedBounds = PxRect(0f, 480f, 720f, 1280f)
+    val legacy =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, legacyBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(listOf(GateRoot(legacyBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, migratedBounds, origin = NodeOrigin.HOST)),
+        gate =
+          GateFacts(
+            listOf(GateRoot(migratedBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))
+          ),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
+    assertThat(report.screenChecks)
+      .contains(Check(Diff.ROOT_HEIGHT, Verdict.UNMATCHED, "240dp", "400dp", Category.COMPONENT))
+  }
+
+  @Test
+  fun rootHeight_skippedWhenMigrationLeft() {
+    val legacyBounds = PxRect(0f, 0f, 720f, 480f)
+    val migratedBounds = PxRect(0f, 0f, 720f, 800f)
+    val legacy =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, legacyBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(listOf(GateRoot(legacyBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, migratedBounds, origin = NodeOrigin.HOST)),
+        gate =
+          GateFacts(
+            listOf(GateRoot(migratedBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))
+          ),
+      )
+
+    val report = Diff.diff(legacy, migrated, migrationLeft = true)
+
+    assertThat(report.screenChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
+  }
+
+  @Test
+  fun rootScroll_introducedOverNonScrollableLegacyRoot_isUnmatchedComponent() {
+    val rootBounds = PxRect(0f, 680f, 720f, 1280f)
+    val scrollAffordance =
+      AffordanceAspect(
+        nodeId = NodeId("0/0/c/0"),
+        bounds = rootBounds,
+        provenance = "verticalScroll",
+        actions = setOf(AffordanceAspect.Action.SCROLL),
+        enabled = true,
+        checked = null,
+      )
+    val legacy =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = listOf(scrollAffordance),
+        nodes =
+          listOf(
+            CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.HOST),
+            CaptureNode(NodeId("0/0/c/0"), NodeId("0/0"), rootBounds, origin = NodeOrigin.COMPOSE),
+          ),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
+    val finding = report.findings.single()
+    assertThat(finding.legacy).isNull()
+    assertThat(finding.migrated).isEqualTo(scrollAffordance)
+    assertThat(finding.checks)
+      .containsExactly(
+        Check(
+          Diff.ROOT_SCROLL,
+          Verdict.UNMATCHED,
+          "not scrollable",
+          "scrollable",
+          Category.COMPONENT,
+        )
+      )
+  }
+
+  @Test
+  fun rootScroll_matchingScrollOnBothSides_isMatched() {
+    val rootBounds = PxRect(0f, 680f, 720f, 1280f)
+    val legacyScroll =
+      AffordanceAspect(
+        nodeId = NodeId("0/0/0"),
+        bounds = rootBounds,
+        provenance = "ScrollView",
+        actions = setOf(AffordanceAspect.Action.SCROLL),
+        enabled = true,
+        checked = null,
+      )
+    val migratedScroll =
+      AffordanceAspect(
+        nodeId = NodeId("0/0/c/0"),
+        bounds = rootBounds,
+        provenance = "verticalScroll",
+        actions = setOf(AffordanceAspect.Action.SCROLL),
+        enabled = true,
+        checked = null,
+      )
+    val legacy =
+      capture(
+        aspects = listOf(legacyScroll),
+        nodes =
+          listOf(
+            CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.VIEW),
+            CaptureNode(NodeId("0/0/0"), NodeId("0/0"), rootBounds, origin = NodeOrigin.VIEW),
+          ),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = listOf(migratedScroll),
+        nodes =
+          listOf(
+            CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.HOST),
+            CaptureNode(NodeId("0/0/c/0"), NodeId("0/0"), rootBounds, origin = NodeOrigin.COMPOSE),
+          ),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.findings).isEmpty()
+  }
+
+  @Test
+  fun rootScroll_editableFieldWithScrollAction_isNotFlagged() {
+    val rootBounds = PxRect(0f, 0f, 720f, 600f)
+    val fieldBounds = PxRect(16f, 16f, 704f, 120f)
+    val editableScroll =
+      AffordanceAspect(
+        nodeId = NodeId("0/0/c/0"),
+        bounds = fieldBounds,
+        provenance = "OutlinedTextField",
+        actions = setOf(AffordanceAspect.Action.EDIT, AffordanceAspect.Action.SCROLL),
+        enabled = true,
+        checked = null,
+      )
+    val legacy =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = listOf(editableScroll),
+        nodes =
+          listOf(
+            CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.HOST),
+            CaptureNode(NodeId("0/0/c/0"), NodeId("0/0"), fieldBounds, origin = NodeOrigin.COMPOSE),
+          ),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.findings).isEmpty()
+  }
+
+  @Test
+  fun rootScroll_composeToCompose_doesNotDuplicateAffordanceDiff() {
+    val rootBounds = PxRect(0f, 680f, 720f, 1280f)
+    val migratedScroll =
+      AffordanceAspect(
+        nodeId = NodeId("0/0/c/0"),
+        bounds = rootBounds,
+        provenance = "verticalScroll",
+        actions = setOf(AffordanceAspect.Action.SCROLL),
+        enabled = true,
+        checked = null,
+      )
+    val legacy =
+      capture(
+          aspects = emptyList(),
+          nodes = listOf(CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.HOST)),
+          gate =
+            GateFacts(listOf(GateRoot(rootBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))),
+        )
+        .copy(comparison = Comparison.COMPOSE_TO_COMPOSE)
+    val migrated =
+      capture(
+          aspects = listOf(migratedScroll),
+          nodes =
+            listOf(
+              CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.HOST),
+              CaptureNode(NodeId("0/0/c/0"), NodeId("0/0"), rootBounds, origin = NodeOrigin.COMPOSE),
+            ),
+          gate =
+            GateFacts(listOf(GateRoot(rootBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))),
+        )
+        .copy(comparison = Comparison.COMPOSE_TO_COMPOSE)
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(report.findings.flatMap { it.checks }.map { it.dimension })
+      .doesNotContain(Diff.ROOT_SCROLL)
+  }
+
+  @Test
+  fun rootBackgroundAndRootScroll_insideHonoredExclusion_areSkippedWithoutCrashing() {
+    val rootBounds = PxRect(0f, 0f, 720f, 600f)
+    val exclusion =
+      ExcludedRegionAspect(
+        nodeId = NodeId("0/0"),
+        bounds = rootBounds,
+        provenance = "sheet",
+        className = "FrameLayout",
+        declaredBy = ExcludedRegionAspect.DeclaredBy.MARKER,
+        skip = Skip.CONTENT,
+      )
+    val opaqueFill =
+      DrawableAspect(
+        nodeId = NodeId("0/0/c/0"),
+        bounds = rootBounds,
+        provenance = "Surface",
+        fingerprint = OPAQUE_WHITE,
+        opacity = 1f,
+      )
+    val migratedScroll =
+      AffordanceAspect(
+        nodeId = NodeId("0/0/c/0"),
+        bounds = rootBounds,
+        provenance = "Column",
+        actions = setOf(AffordanceAspect.Action.SCROLL),
+        enabled = true,
+        checked = null,
+      )
+    val legacy =
+      capture(
+        aspects = listOf(exclusion),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 0, emptyList(), nodeId = NodeId("0/0")))),
+      )
+    val migrated =
+      capture(
+        aspects = listOf(exclusion, opaqueFill, migratedScroll),
+        nodes =
+          listOf(
+            CaptureNode(NodeId("0/0"), null, rootBounds, origin = NodeOrigin.HOST),
+            CaptureNode(NodeId("0/0/c/0"), NodeId("0/0"), rootBounds, origin = NodeOrigin.COMPOSE),
+          ),
+        gate =
+          GateFacts(listOf(GateRoot(rootBounds, "sheet", 1, emptyList(), nodeId = NodeId("0/0")))),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
   }
 
   private fun capture(

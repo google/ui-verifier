@@ -106,6 +106,9 @@ style: UNMATCHED (does not decide): 9 distinct findings in 120 places
 | `action target ...` / `stopped at step ...` | candidate has no element the trace names | same visible text, hint/label, or description on a clickable element |
 | `trace pair: ... -> (none)` | trace ran on one side | capture the candidate with `baseline_dir` |
 | gate `not compose: ...` | View under the migrated root | rewrite in Compose, or declare it (§8.5) |
+| `root background transparent -> opaque` | opaque root `Surface` / `background` added over transparent legacy root | remove opaque root fill so host/theme background shines through |
+| `root height <L>dp -> <M>dp` | migrated root height diverged under `AT_MOST` / `WRAP_CONTENT` | replace `Modifier.fillMaxSize()` with `fillMaxWidth()` / natural height |
+| `root scroll not scrollable -> scrollable` | unexpected `verticalScroll` / scroll container added | remove `Modifier.verticalScroll(...)` when legacy had no `ScrollView` |
 | `a11y ...` | accessibility semantics differ | same `contentDescription`/`Role`/`stateDescription`/`heading`/merge |
 
 ### 7.2 Capture files (`<output_dir>/<profile>/`)

@@ -357,9 +357,12 @@ For a dialog migration, keep the `DialogFragment` shell and return a `ComposeVie
 **Host fidelity & constrained-height / dark-theme checks:**
 - When migrating a child Fragment reused inside a `ViewPager2` or `BottomSheetDialogFragment`,
   prefer hosting it inside its real parent host rather than only a standalone `MATCH_PARENT`
-  `FragmentActivity`. Where a standalone host is unavoidable, use
-  `ConstrainedHeightHost.install(activity, maxHeightDp = ...)` in `onLaunched` so `AT_MOST` /
-  `WRAP_CONTENT` sizing (e.g. catching `Modifier.fillMaxSize()` clipping) is exercised.
+  `FragmentActivity`. Where a standalone host is unavoidable, add `ConstrainedHeightHost.PROFILE`
+  (`phone_compact_wrap`, `screenOnly = true`) to `profiles()`, track it in `onProfileSetup`, and
+  use `ConstrainedHeightHost.install(activity, maxHeightDp = ...)` in `onLaunched` when active so
+  `AT_MOST` / `WRAP_CONTENT` sizing is verified in a single ~0.5 s static pass. The diff
+  automatically flags `Modifier.fillMaxSize()` expansion (`root height`) and unexpected
+  `Modifier.verticalScroll(...)` added when legacy had no `ScrollView` (`root scroll`).
 - Prefer `override fun profiles() = DisplayProfile.TWO_TIER` (full multi-step traces and
   auto-exploration on `phone_compact`; initial-screen-only checks on `phone_compact_dark`,
   `phone_tall`, and `tablet` via `screenOnly = true`) so light, dark, and size/density profiles

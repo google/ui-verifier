@@ -27,6 +27,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -34,13 +35,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
@@ -183,32 +188,89 @@ class RootBackgroundAndHostEndToEndTest {
 
   @Test
   fun constrainedHeightHost_fillMaxSizeMutant_divergesFromWrapContentLegacy() {
-    val legacy =
-      captureInConstrainedHeightHost(maxHeightDp = 400) { context ->
-        LinearLayout(context).apply {
-          orientation = LinearLayout.VERTICAL
-          layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-          addView(labelView(context, "Distance"))
+    for (gravity in listOf(Gravity.BOTTOM, Gravity.TOP)) {
+      val legacy =
+        captureInConstrainedHeightHost(maxHeightDp = 400, gravity = gravity) { context ->
+          rowsView(context, itemCount = 6, withScroll = false)
         }
+      val migratedWrap =
+        captureComposeInConstrainedHeightHost(maxHeightDp = 400, gravity = gravity) {
+          Rows(itemCount = 6, Modifier.fillMaxWidth())
+        }
+      val migratedFillMaxSize =
+        captureComposeInConstrainedHeightHost(maxHeightDp = 400, gravity = gravity) {
+          Box(Modifier.fillMaxSize()) { Rows(itemCount = 6, Modifier.fillMaxWidth()) }
+        }
+
+      val matchedReport = Diff.diff(legacy, migratedWrap)
+      assertWithMessage("gravity=$gravity\n${ReportText.summary(matchedReport)}")
+        .that(matchedReport.verdict)
+        .isEqualTo(Verdict.MATCHED)
+      assertWithMessage("gravity=$gravity\n${ReportText.summary(matchedReport)}")
+        .that(matchedReport.developerVerdict)
+        .isEqualTo(Verdict.MATCHED)
+
+      val mutantReport = Diff.diff(legacy, migratedFillMaxSize)
+      val summary = ReportText.summary(mutantReport)
+      assertWithMessage("gravity=$gravity\n$summary")
+        .that(mutantReport.developerVerdict)
+        .isEqualTo(Verdict.UNMATCHED)
+      assertWithMessage("gravity=$gravity\n$summary")
+        .that(mutantReport.verdict(Category.COMPONENT))
+        .isEqualTo(Verdict.UNMATCHED)
+      val heightCheck = mutantReport.screenChecks.firstOrNull { it.dimension == Diff.ROOT_HEIGHT }
+      assertWithMessage("gravity=$gravity\n$summary").that(heightCheck).isNotNull()
+      assertThat(heightCheck?.legacy).isEqualTo("240dp")
+      assertThat(heightCheck?.migrated).isEqualTo("400dp")
+    }
+  }
+
+  @Test
+  fun constrainedHeightHost_equivalentScrollViewVsVerticalScroll_isMatched() {
+    for (itemCount in listOf(6, 12)) {
+      val legacy =
+        captureInConstrainedHeightHost(maxHeightDp = 300) { context ->
+          rowsView(context, itemCount = itemCount, withScroll = true)
+        }
+      val migrated =
+        captureComposeInConstrainedHeightHost(maxHeightDp = 300) {
+          Rows(itemCount = itemCount, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()))
+        }
+
+      val report = Diff.diff(legacy, migrated)
+      val summary = ReportText.summary(report)
+      assertWithMessage("itemCount=$itemCount\n$summary")
+        .that(report.developerVerdict)
+        .isEqualTo(Verdict.MATCHED)
+      assertWithMessage("itemCount=$itemCount\n$summary")
+        .that(report.verdict)
+        .isEqualTo(Verdict.MATCHED)
+    }
+  }
+
+  @Test
+  fun constrainedHeightHost_mutantUnexpectedVerticalScroll_isUnmatchedOnRootScroll() {
+    // Natural height 480dp > maxHeightDp 300dp: legacy has no ScrollView, while Compose introduces
+    // internal scrolling via Modifier.verticalScroll(...).
+    val legacy =
+      captureInConstrainedHeightHost(maxHeightDp = 300) { context ->
+        rowsView(context, itemCount = 12, withScroll = false)
       }
-    val migratedWrap =
-      captureComposeInConstrainedHeightHost(maxHeightDp = 400) {
-        Column(Modifier.fillMaxWidth()) { Label("Distance") }
-      }
-    val migratedFillMaxSize =
-      captureComposeInConstrainedHeightHost(maxHeightDp = 400) {
-        Column(Modifier.fillMaxSize()) { Label("Distance") }
+    val migratedScroll =
+      captureComposeInConstrainedHeightHost(maxHeightDp = 300) {
+        Rows(itemCount = 12, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()))
       }
 
-    val matchedReport = Diff.diff(legacy, migratedWrap)
-    assertWithMessage(ReportText.summary(matchedReport))
-      .that(matchedReport.verdict)
-      .isEqualTo(Verdict.MATCHED)
+    val report = Diff.diff(legacy, migratedScroll)
+    val summary = ReportText.summary(report)
 
-    val mutantReport = Diff.diff(legacy, migratedFillMaxSize)
-    assertWithMessage(ReportText.summary(mutantReport))
-      .that(mutantReport.verdict)
-      .isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
+    val scrollCheck =
+      report.findings.flatMap { it.checks }.firstOrNull { it.dimension == Diff.ROOT_SCROLL }
+    assertWithMessage(summary).that(scrollCheck).isNotNull()
+    assertThat(scrollCheck?.legacy).isEqualTo("not scrollable")
+    assertThat(scrollCheck?.migrated).isEqualTo("scrollable")
   }
 
   @Test
@@ -287,6 +349,7 @@ class RootBackgroundAndHostEndToEndTest {
 
   private fun captureInConstrainedHeightHost(
     maxHeightDp: Int,
+    gravity: Int = Gravity.BOTTOM,
     content: (Context) -> View,
   ): CaptureResult {
     val controller = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -299,7 +362,7 @@ class RootBackgroundAndHostEndToEndTest {
           setBackgroundColor(0xFFF0F0F0.toInt())
           addView(content(activity))
         }
-      outer.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+      outer.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, gravity))
       activity.setContentView(outer)
       return captureScreen(outer, migratedRoots = listOf(sheet))
     } finally {
@@ -310,6 +373,7 @@ class RootBackgroundAndHostEndToEndTest {
 
   private fun captureComposeInConstrainedHeightHost(
     maxHeightDp: Int,
+    gravity: Int = Gravity.BOTTOM,
     content: @Composable () -> Unit,
   ): CaptureResult {
     val controller = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -325,12 +389,42 @@ class RootBackgroundAndHostEndToEndTest {
             FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
           )
         }
-      outer.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+      outer.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, gravity))
       activity.setContentView(outer)
       return captureScreen(outer, migratedRoots = listOf(sheet))
     } finally {
       controller.pause().stop().destroy()
       shadowOf(Looper.getMainLooper()).idle()
+    }
+  }
+
+  private fun rowsView(context: Context, itemCount: Int, withScroll: Boolean): View {
+    val density = context.resources.displayMetrics.density
+    val column =
+      LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        for (i in 1..itemCount) {
+          addView(
+            labelView(context, "Row $i").apply {
+              layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, (40 * density).toInt())
+            }
+          )
+        }
+      }
+    if (!withScroll) return column
+    return ScrollView(context).apply {
+      layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+      addView(column, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+  }
+
+  @Composable
+  private fun Rows(itemCount: Int, modifier: Modifier) {
+    Column(modifier) {
+      for (i in 1..itemCount) {
+        Box(Modifier.fillMaxWidth().height(40.dp)) { Label("Row $i") }
+      }
     }
   }
 
