@@ -28,10 +28,15 @@ import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import com.google.uiverification.aspect.AffordanceAspect
+import com.google.uiverification.aspect.Aspect
 import com.google.uiverification.aspect.CaptureResult
+import com.google.uiverification.aspect.HintAspect
 import com.google.uiverification.aspect.NodeId
 import com.google.uiverification.aspect.ProbedField
 import com.google.uiverification.aspect.ProbedState
+import com.google.uiverification.aspect.TextAspect
+import com.google.uiverification.aspect.TextContentAspect
 import com.google.uiverification.capture.compose.ComposeNode
 import com.google.uiverification.capture.compose.LayoutNodeBridge
 import com.google.uiverification.capture.view.ViewCaptureAdapter
@@ -125,7 +130,14 @@ object TextProbe {
     if (fields.isEmpty() && extras.settleDurationMs != null) {
       val unverified = if (!settledA) "the screen did not settle before the probe" else null
       return stateA.copy(
-        probed = ProbedState(stateA.state, emptyList(), unverified, restored = settledA)
+        probed =
+          ProbedState(
+            stateA.state,
+            emptyList(),
+            unverified,
+            restored = settledA,
+            restoreFailureReason = unverified,
+          )
       )
     }
     val originals = fields.map { it.originalText() }
@@ -194,26 +206,46 @@ object TextProbe {
       }
       if (needsSecondSettle) settledRestore = settle()
     }
-    val restored =
-      if (extras.settleDurationMs != null) {
-        if (!settledRestore) {
-          false
-        } else {
+    val restoreFailureReason: String? =
+      when {
+        !restorable -> "a field's original text could not be read"
+        !settledRestore -> "the screen did not settle after restoring"
+        extras.settleDurationMs != null -> {
           val afterRestore = fields(root, excluded, strict)
-          fields.indices.all { index ->
-            val original = originals[index] ?: return@all false
+          var reason: String? = null
+          for (index in fields.indices) {
+            val original = originals[index]
+            if (original == null) {
+              reason = "a field's original text could not be read"
+              break
+            }
             val field = fields[index]
             val current =
               afterRestore.find { it.sameNode(field) }
                 ?: afterRestore.find { candidate ->
                   candidate.id == field.id && fields.none { it.sameNode(candidate) }
                 }
-            current != null && current.originalText()?.toString() == original.toString()
+            if (current == null) {
+              reason = "probed field ${field.id.value} was missing after restoring"
+              break
+            }
+            val currentText = current.originalText()?.toString()
+            if (currentText != original.toString()) {
+              reason =
+                "probed field ${field.id.value} text was not restored " +
+                  "(expected ${quoteForReason(original.toString())}, " +
+                  "got ${quoteForReason(currentText ?: "null")})"
+              break
+            }
           }
+          reason
         }
-      } else {
-        settledRestore && capture() == stateA
+        else -> {
+          val afterRestore = capture()
+          if (afterRestore == stateA) null else describeRestoreDifference(stateA, afterRestore)
+        }
       }
+    val restored = restoreFailureReason == null
 
     val unverified =
       when {
@@ -222,7 +254,148 @@ object TextProbe {
         probed.any { !it.accepted } -> "a field did not accept its probe text"
         else -> null
       }
-    return stateA.copy(probed = ProbedState(stateB.state, probed, unverified, restored))
+    return stateA.copy(
+      probed = ProbedState(stateB.state, probed, unverified, restored, restoreFailureReason)
+    )
+  }
+
+  /** Summarizes what changed between [before] (state A) and [after] (the screen after restore). */
+  internal fun describeRestoreDifference(before: CaptureResult, after: CaptureResult): String {
+    val parts = mutableListOf<String>()
+
+    val beforeWindows = before.state.windows.size
+    val afterWindows = after.state.windows.size
+    if (beforeWindows != afterWindows) {
+      parts.add("window count changed ($beforeWindows -> $afterWindows)")
+    }
+
+    val textDiff = describeTextDifference(before.state.aspects, after.state.aspects)
+    if (textDiff != null) {
+      parts.add(textDiff)
+    }
+
+    val affordanceDiff = describeAffordanceDifference(before.state.aspects, after.state.aspects)
+    if (affordanceDiff != null) {
+      parts.add(affordanceDiff)
+    }
+
+    if (parts.isEmpty()) {
+      if (before.state.nodes.size != after.state.nodes.size) {
+        parts.add("node count changed (${before.state.nodes.size} -> ${after.state.nodes.size})")
+      }
+      if (before.state.aspects != after.state.aspects) {
+        parts.add("screen aspects changed")
+      } else if (before.state.accessibility != after.state.accessibility) {
+        parts.add("accessibility tree changed")
+      } else if (before.state.nodes != after.state.nodes) {
+        parts.add("node tree changed")
+      }
+    }
+
+    return if (parts.isEmpty()) {
+      "the screen was left changed after the probe"
+    } else {
+      parts.joinToString("; ")
+    }
+  }
+
+  private fun describeTextDifference(before: List<Aspect>, after: List<Aspect>): String? {
+    val beforeTexts = extractTexts(before)
+    val afterTexts = extractTexts(after)
+    if (beforeTexts == afterTexts) return null
+
+    val afterCounts = mutableMapOf<String, Int>()
+    for (text in afterTexts) {
+      afterCounts[text] = (afterCounts[text] ?: 0) + 1
+    }
+    val removed = mutableListOf<String>()
+    for (text in beforeTexts) {
+      val count = afterCounts[text] ?: 0
+      if (count > 0) {
+        afterCounts[text] = count - 1
+      } else {
+        removed.add(text)
+      }
+    }
+
+    val beforeCounts = mutableMapOf<String, Int>()
+    for (text in beforeTexts) {
+      beforeCounts[text] = (beforeCounts[text] ?: 0) + 1
+    }
+    val added = mutableListOf<String>()
+    for (text in afterTexts) {
+      val count = beforeCounts[text] ?: 0
+      if (count > 0) {
+        beforeCounts[text] = count - 1
+      } else {
+        added.add(text)
+      }
+    }
+
+    if (removed.isEmpty() && added.isEmpty()) return null
+
+    val items = mutableListOf<String>()
+    val limit = 3
+    for (index in 0 until minOf(removed.size, limit)) {
+      items.add("-${quoteForReason(removed[index])}")
+    }
+    if (removed.size > limit) {
+      items.add("-${removed.size - limit} more")
+    }
+    for (index in 0 until minOf(added.size, limit)) {
+      items.add("+${quoteForReason(added[index])}")
+    }
+    if (added.size > limit) {
+      items.add("+${added.size - limit} more")
+    }
+    return "text changed (${items.joinToString(", ")})"
+  }
+
+  private fun extractTexts(aspects: List<Aspect>): List<String> {
+    val result = mutableListOf<String>()
+    for (aspect in aspects) {
+      when (aspect) {
+        is TextAspect -> result.add(aspect.text)
+        is HintAspect -> result.add(aspect.hint)
+        is TextContentAspect -> result.add(aspect.text)
+        else -> Unit
+      }
+    }
+    return result
+  }
+
+  private fun describeAffordanceDifference(before: List<Aspect>, after: List<Aspect>): String? {
+    val beforeAffordances = before.filterIsInstance<AffordanceAspect>()
+    val afterAffordances = after.filterIsInstance<AffordanceAspect>()
+    if (beforeAffordances == afterAffordances) return null
+
+    val byIdBefore = mutableMapOf<NodeId, AffordanceAspect>()
+    for (a in beforeAffordances) {
+      byIdBefore[a.nodeId] = a
+    }
+    val changes = LinkedHashSet<String>()
+    for (a in afterAffordances) {
+      val prev = byIdBefore[a.nodeId] ?: continue
+      if (prev.focused != a.focused) changes.add("focus")
+      if (prev.checked != a.checked || prev.indeterminate != a.indeterminate) {
+        changes.add("toggle state")
+      }
+      if (prev.enabled != a.enabled) changes.add("enabled state")
+      if (prev.actions != a.actions) changes.add("actions")
+    }
+    return if (changes.isNotEmpty()) {
+      "affordance changed (${changes.joinToString(", ")})"
+    } else if (beforeAffordances.size != afterAffordances.size) {
+      "affordance count changed (${beforeAffordances.size} -> ${afterAffordances.size})"
+    } else {
+      null
+    }
+  }
+
+  private fun quoteForReason(text: String): String {
+    val singleLine = text.replace("\n", "\\n")
+    val truncated = if (singleLine.length > 40) singleLine.take(37) + "..." else singleLine
+    return "\"$truncated\""
   }
 
   /** A field to probe, with the contracts its toolkit offers. */

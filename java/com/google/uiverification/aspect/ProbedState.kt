@@ -37,13 +37,25 @@ package com.google.uiverification.aspect
  * @property restored whether the screen was set back to state A after the capture, judged by a
  *   capture equal to state A. It concerns the live screen (for example before an interaction
  *   trace), not the comparison.
+ * @property restoreFailureReason why [restored] is `false` (for example a popup window left open,
+ *   changed text, or failure to settle), or `null` when [restored] is `true` or when no detail was
+ *   recorded.
  */
 data class ProbedState(
   val state: ScreenState,
   val fields: List<ProbedField>,
   val unverified: String?,
   val restored: Boolean,
-)
+  val restoreFailureReason: String? = null,
+) {
+  init {
+    if (restored) {
+      require(restoreFailureReason == null) {
+        "restoreFailureReason must be null when restored is true: $restoreFailureReason"
+      }
+    }
+  }
+}
 
 /**
  * One text field of a probed screen.

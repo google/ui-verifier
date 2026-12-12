@@ -556,7 +556,12 @@ object Diff {
     )
 
   private fun describeRestored(probed: ProbedState): String =
-    if (probed.restored) "restored" else "not restored: the screen was left changed after the probe"
+    if (probed.restored) {
+      "restored"
+    } else {
+      val detail = probed.restoreFailureReason ?: "the screen was left changed after the probe"
+      "not restored: $detail"
+    }
 
   private fun describe(probed: ProbedState?): String =
     when {

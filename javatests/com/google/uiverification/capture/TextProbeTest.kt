@@ -356,6 +356,9 @@ class TextProbeTest {
     val result = TextProbe.capture(activity.window.decorView, MaterialAdapters.ALL) { false }
 
     assertThat(probed(result).unverified).isNotNull()
+    assertThat(probed(result).restored).isFalse()
+    assertThat(probed(result).restoreFailureReason)
+      .isEqualTo("the screen did not settle after restoring")
   }
 
   @Test
@@ -531,6 +534,79 @@ class TextProbeTest {
       assertWithMessage(name).that(probed.fields.single().accepted).isFalse()
       assertWithMessage(name).that(probed.unverified).isNotNull()
     }
+  }
+
+  /**
+   * Reproduces a text field whose listener opens an extra window when the text changes: even after
+   * restoring the text to `""`, the extra window stays open. The probe must report `restored =
+   * false` with an actionable reason naming the extra window and its text.
+   */
+  @Test
+  fun textChangeOpeningExtraWindow_reportsWindowCountInRestoreFailureReason() {
+    var popup: Dialog? = null
+    try {
+      val view = probeView { context ->
+        field(context).apply {
+          hint = PLACEHOLDER
+          addTextChangedListener(
+            object : TextWatcher {
+              override fun beforeTextChanged(
+                s: CharSequence?,
+                start: Int,
+                count: Int,
+                after: Int,
+              ) {}
+
+              override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+
+              override fun afterTextChanged(s: Editable?) {
+                if (popup == null) {
+                  popup =
+                    Dialog(activity).apply {
+                      setContentView(TextView(activity).apply { text = "light.turn_on" })
+                      show()
+                    }
+                }
+              }
+            }
+          )
+        }
+      }
+
+      val probed = probed(view)
+      assertThat(probed.restored).isFalse()
+      assertThat(probed.restoreFailureReason).contains("window count changed (1 -> 2)")
+      assertThat(probed.restoreFailureReason).contains("+\"light.turn_on\"")
+    } finally {
+      popup?.dismiss()
+    }
+  }
+
+  /**
+   * Reproduces an app-side bug where editing one text field permanently mutates another displayed
+   * state (e.g., resetting a color selection from "White" to "Black"): restoring the text field
+   * leaves the screen changed, and `restoreFailureReason` names the removed and added text.
+   */
+  @Test
+  fun irreversibleOnValueChangeMutatingScreenText_reportsTextChangeInRestoreFailureReason() {
+    val compose = probeCompose {
+      var label by remember { mutableStateOf("Living Room") }
+      var textColorLabel by remember { mutableStateOf("White") }
+      Column {
+        ValueField(
+          value = label,
+          onValueChange = { next ->
+            label = next
+            textColorLabel = "Black"
+          },
+        )
+        BasicText(textColorLabel, style = RED)
+      }
+    }
+
+    val probed = probed(compose)
+    assertThat(probed.restored).isFalse()
+    assertThat(probed.restoreFailureReason).isEqualTo("text changed (-\"White\", +\"Black\")")
   }
 
   // Assertions.

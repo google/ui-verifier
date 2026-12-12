@@ -145,6 +145,9 @@ object CaptureJson {
   private fun probedToJson(probed: ProbedState): JsonObject = buildJsonObject {
     put("unverified", probed.unverified)
     put("restored", probed.restored)
+    if (probed.restoreFailureReason != null) {
+      put("restoreFailureReason", probed.restoreFailureReason)
+    }
     put(
       "fields",
       JsonArray(
@@ -185,6 +188,7 @@ object CaptureJson {
         },
       unverified = o.stringOrNull("unverified"),
       restored = o.boolean("restored"),
+      restoreFailureReason = o.stringOrNull("restoreFailureReason"),
     )
 
   /** Reads the `aspects`, `nodes`, and `windows` of one state from [o]. */
