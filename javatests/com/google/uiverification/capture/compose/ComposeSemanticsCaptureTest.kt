@@ -19,9 +19,11 @@ package com.google.uiverification.capture.compose
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -99,6 +102,24 @@ class ComposeSemanticsCaptureTest {
     assertThat(node.customActions).containsExactly("Forget")
     assertThat(node.actions).contains("OnClick")
     assertThat(node.mergesDescendants).isTrue()
+  }
+
+  @Test
+  fun selectableAndClearAndSetSemanticsAreCaptured() {
+    show {
+      Column {
+        Box(Modifier.size(100.dp, 48.dp).selectable(selected = true, onClick = {}))
+        Box(Modifier.size(100.dp, 48.dp).selectable(selected = false, onClick = {}))
+        Box(Modifier.size(100.dp, 48.dp).clearAndSetSemantics {})
+      }
+    }
+
+    val all = semantics(capture(compareComposeToCompose = true))
+
+    assertThat(all.mapNotNull { it.selected }).containsExactly(true, false).inOrder()
+    val clearing = all.single { it.isClearingSemantics }
+    assertThat(clearing.role).isNull()
+    assertThat(clearing.actions).isEmpty()
   }
 
   /** A migration never captures Compose semantics: the View screen has no counterpart. */

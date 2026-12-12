@@ -835,6 +835,158 @@ class DiffTest {
       .containsExactly("UNMATCHED ${SemanticsDiff.CUSTOM_ACTIONS}")
   }
 
+  @Test
+  fun composeToCompose_selectedAndClearingSemanticsDecide() {
+    val region = PxRect(0f, 40f, 200f, 88f)
+    val asserted = Comparison.COMPOSE_TO_COMPOSE
+    fun screen(selected: Boolean?, clearing: Boolean = false) =
+      capture(
+          text("Tab", 0f),
+          SemanticsAspect(
+            NodeId("c/1"),
+            region,
+            "test",
+            role = "Tab",
+            actions = listOf("OnClick"),
+            mergesDescendants = true,
+            selected = selected,
+            isClearingSemantics = clearing,
+          ),
+        )
+        .copy(comparison = asserted)
+
+    assertThat(Diff.diff(screen(true), screen(true)).verdict).isEqualTo(MATCHED)
+
+    val flipped = Diff.diff(screen(true), screen(false))
+    assertThat(flipped.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(summary(flipped.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${SemanticsDiff.SELECTED}")
+
+    val droppedSelected = Diff.diff(screen(true), screen(null))
+    assertThat(droppedSelected.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(summary(droppedSelected.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${SemanticsDiff.SELECTED}")
+
+    val clearingChanged = Diff.diff(screen(true, clearing = false), screen(true, clearing = true))
+    assertThat(clearingChanged.developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(summary(clearingChanged.findings.filter { it.verdict != MATCHED }))
+      .containsExactly("UNMATCHED ${SemanticsDiff.CLEARS_SEMANTICS}")
+  }
+
+  @Test
+  fun composeToCompose_mergedSubtreeSemanticsPairing_matchesSplitAndGuardsBoundaries() {
+    val asserted = Comparison.COMPOSE_TO_COMPOSE
+    val parentBounds = PxRect(0f, 40f, 200f, 96f)
+    val childBounds = PxRect(16f, 48f, 184f, 88f)
+    val rootId = NodeId("c/root")
+    val parentId = NodeId("c/parent")
+    val wrapperId = NodeId("c/wrapper")
+    val childId = NodeId("c/child")
+    val splitNodes =
+      listOf(
+        CaptureNode(rootId, null, PxRect(0f, 0f, 400f, 800f), origin = NodeOrigin.COMPOSE),
+        CaptureNode(parentId, rootId, parentBounds, origin = NodeOrigin.COMPOSE),
+        CaptureNode(wrapperId, parentId, childBounds, origin = NodeOrigin.COMPOSE),
+        CaptureNode(childId, wrapperId, childBounds, origin = NodeOrigin.COMPOSE),
+      )
+    val singleNodes =
+      listOf(
+        CaptureNode(rootId, null, PxRect(0f, 0f, 400f, 800f), origin = NodeOrigin.COMPOSE),
+        CaptureNode(parentId, rootId, parentBounds, origin = NodeOrigin.COMPOSE),
+      )
+
+    val consolidated =
+      captureWithState(
+          ScreenState(
+            listOf(
+              text("Wi-Fi", 48f),
+              SemanticsAspect(
+                parentId,
+                parentBounds,
+                "compose parent",
+                role = "Switch",
+                stateDescription = "On",
+                actions = listOf("OnClick"),
+                customActions = listOf("Forget"),
+                mergesDescendants = true,
+                selected = true,
+              ),
+            ),
+            singleNodes,
+          )
+        )
+        .copy(comparison = asserted)
+
+    fun splitScreen(
+      parentMerges: Boolean = true,
+      childState: String? = "On",
+      childRole: String? = "Switch",
+      childSelected: Boolean? = true,
+      childCustomActions: List<String> = listOf("Forget"),
+      childClears: Boolean = false,
+      childMerges: Boolean = false,
+    ) =
+      captureWithState(
+          ScreenState(
+            listOf(
+              text("Wi-Fi", 48f),
+              SemanticsAspect(
+                parentId,
+                parentBounds,
+                "compose parent",
+                actions = listOf("OnClick"),
+                mergesDescendants = parentMerges,
+              ),
+              SemanticsAspect(
+                childId,
+                childBounds,
+                "compose child",
+                role = childRole,
+                stateDescription = childState,
+                customActions = childCustomActions,
+                mergesDescendants = childMerges,
+                selected = childSelected,
+                isClearingSemantics = childClears,
+              ),
+            ),
+            splitNodes,
+          )
+        )
+        .copy(comparison = asserted)
+
+    // 1-vs-2 (consolidated legacy vs split migrated) -> MATCHED.
+    val oneToTwo = Diff.diff(consolidated, splitScreen())
+    assertThat(oneToTwo.developerVerdict).isEqualTo(MATCHED)
+
+    // 2-vs-1 (split legacy vs consolidated migrated) -> MATCHED.
+    val twoToOne = Diff.diff(splitScreen(), consolidated)
+    assertThat(twoToOne.developerVerdict).isEqualTo(MATCHED)
+
+    // Non-merging parent split -> UNMATCHED (changes TalkBack focus stops).
+    assertThat(Diff.diff(consolidated, splitScreen(parentMerges = false)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+
+    // Clearing child -> UNMATCHED (clearAndSetSemantics is not merged into parent).
+    assertThat(Diff.diff(consolidated, splitScreen(childClears = true)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+
+    // Nested merging child -> UNMATCHED (Compose does not merge across merging descendants).
+    assertThat(Diff.diff(consolidated, splitScreen(childMerges = true)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+
+    // Mutants dropping individual properties -> UNMATCHED.
+    assertThat(Diff.diff(consolidated, splitScreen(childState = null)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+    assertThat(Diff.diff(consolidated, splitScreen(childSelected = null)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+    assertThat(
+        Diff.diff(consolidated, splitScreen(childCustomActions = emptyList())).developerVerdict
+      )
+      .isEqualTo(UNMATCHED)
+    assertThat(Diff.diff(consolidated, splitScreen(childRole = null)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+  }
+
   /**
    * In a Compose-to-Compose comparison drawables decide: an equal background matches, a different
    * fingerprint, an inset/shifted box, or a dropped drawable makes the developer verdict UNMATCHED,
@@ -1887,6 +2039,88 @@ class DiffTest {
         )
       )
     assertThat(Diff.diff(leg, droppedBorder).developerVerdict).isEqualTo(UNMATCHED)
+  }
+
+  @Test
+  fun composeToCompose_mergedSemanticsConcatenatesCustomActions() {
+    val box = PxRect(0f, 0f, 300f, 80f)
+    val unsplit =
+      composeCapture(
+        ScreenState(
+          aspects =
+            listOf(
+              SemanticsAspect(
+                NodeId("c/1"),
+                box,
+                "row",
+                actions = listOf("OnClick"),
+                customActions = listOf("Move up", "Move down"),
+                mergesDescendants = true,
+              )
+            ),
+          nodes = listOf(CaptureNode(NodeId("c/1"), null, box, origin = NodeOrigin.COMPOSE)),
+        )
+      )
+    val validSplit =
+      composeCapture(
+        ScreenState(
+          aspects =
+            listOf(
+              SemanticsAspect(
+                NodeId("c/1"),
+                box,
+                "row",
+                actions = listOf("OnClick"),
+                customActions = listOf("Move up"),
+                mergesDescendants = true,
+              ),
+              SemanticsAspect(
+                NodeId("c/2"),
+                box,
+                "child",
+                customActions = listOf("Move down"),
+                mergesDescendants = false,
+              ),
+            ),
+          nodes =
+            listOf(
+              CaptureNode(NodeId("c/1"), null, box, origin = NodeOrigin.COMPOSE),
+              CaptureNode(NodeId("c/2"), NodeId("c/1"), box, origin = NodeOrigin.COMPOSE),
+            ),
+        )
+      )
+    val extraChildActionMutant =
+      composeCapture(
+        ScreenState(
+          aspects =
+            listOf(
+              SemanticsAspect(
+                NodeId("c/1"),
+                box,
+                "row",
+                actions = listOf("OnClick"),
+                customActions = listOf("Move up"),
+                mergesDescendants = true,
+              ),
+              SemanticsAspect(
+                NodeId("c/2"),
+                box,
+                "child",
+                customActions = listOf("Move down", "Delete"),
+                mergesDescendants = false,
+              ),
+            ),
+          nodes =
+            listOf(
+              CaptureNode(NodeId("c/1"), null, box, origin = NodeOrigin.COMPOSE),
+              CaptureNode(NodeId("c/2"), NodeId("c/1"), box, origin = NodeOrigin.COMPOSE),
+            ),
+        )
+      )
+
+    assertThat(Diff.diff(unsplit, validSplit).developerVerdict).isEqualTo(MATCHED)
+    assertThat(Diff.diff(validSplit, unsplit).developerVerdict).isEqualTo(MATCHED)
+    assertThat(Diff.diff(unsplit, extraChildActionMutant).developerVerdict).isEqualTo(UNMATCHED)
   }
 
   private fun drawable(

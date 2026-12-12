@@ -313,9 +313,12 @@ cataloged in
         3 modifiers refactored into `2 + 1` or `2` refactored into `2` different
         splits; 0 occurrences of `N >= 3` chains found across 10,203 Kotlin
         files in 5 OSS apps).
-    2.  **Unmerged `SemanticsAspect` splitting** across extracted child
-        composables (and additional semantic properties such as `Selected`,
-        `Heading`, `LiveRegion`, `Error`, `isClearingSemantics`).
+    2.  **Remaining optional semantic properties** (`Heading`, `LiveRegion`,
+        `Error`) — `Selected`, `isClearingSemantics`, and symmetric merged-subtree
+        pairing (`1-vs-N` / `N-vs-1`) for unmerged `SemanticsAspect`s split across
+        extracted child composables under a merging parent are now implemented in
+        `SemanticsAspect`, `ComposeSemanticsCapture`, `CaptureJson`,
+        `SemanticsDiff`, and `Diff.compareComposeSemantics`.
     3.  **[limitation.md: One drawable that draws several images](limitation.md#one-drawable-that-draws-several-images)**
         (e.g., `RatingBar`'s single progress drawable vs. a Compose `Row` of 5
         `Icon` stars).

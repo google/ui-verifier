@@ -40,12 +40,7 @@ class CaptureJsonTest {
       firstBaseline = 20.5f,
       lastBaseline = 40.125f,
       style =
-        TextStyle(
-          color = Argb(0x80FF0000.toInt()),
-          fontSize = 14f,
-          fontWeight = 700,
-          italic = true,
-        ),
+        TextStyle(color = Argb(0x80FF0000.toInt()), fontSize = 14f, fontWeight = 700, italic = true),
     )
   private val textWithoutStyle =
     TextAspect(
@@ -164,6 +159,8 @@ class CaptureJsonTest {
       actions = listOf("OnClick", "SetProgress"),
       customActions = listOf("Reset"),
       mergesDescendants = true,
+      selected = true,
+      isClearingSemantics = true,
     )
   private val plainSemantics = SemanticsAspect(NodeId("c/13"), rect, "compose c/13")
   private val unobservablePixels =
@@ -947,10 +944,7 @@ class CaptureJsonTest {
           density = DENSITY,
           conditions = CONDITIONS,
           state =
-            ScreenState(
-              aspects = listOf(hint),
-              accessibility = AccessibilitySnapshot(listOf(node)),
-            ),
+            ScreenState(aspects = listOf(hint), accessibility = AccessibilitySnapshot(listOf(node))),
         )
       )
     val bad = json.replace(""""live":"POLITE"""", """"live":"UNKNOWN"""")
@@ -966,10 +960,7 @@ class CaptureJsonTest {
           density = DENSITY,
           conditions = CONDITIONS,
           state =
-            ScreenState(
-              aspects = listOf(hint),
-              accessibility = AccessibilitySnapshot(listOf(node)),
-            ),
+            ScreenState(aspects = listOf(hint), accessibility = AccessibilitySnapshot(listOf(node))),
         )
       )
     val bad = json.replace(""""provenance":"p"""", """"provenance":"p","actions":"click"""")
@@ -1047,19 +1038,9 @@ class CaptureJsonTest {
   @Test
   fun rejectsMalformedDrawableAlternatives() {
     val bg =
-      DrawableAspect(
-        NodeId("c/1"),
-        rect,
-        "compose c/1 bg",
-        ImageFingerprint("f00f".repeat(36)),
-      )
+      DrawableAspect(NodeId("c/1"), rect, "compose c/1 bg", ImageFingerprint("f00f".repeat(36)))
     val border =
-      DrawableAspect(
-        NodeId("c/1"),
-        rect,
-        "compose c/1 border",
-        ImageFingerprint("ff00".repeat(36)),
-      )
+      DrawableAspect(NodeId("c/1"), rect, "compose c/1 border", ImageFingerprint("ff00".repeat(36)))
     val alt = DrawableAlternative(listOf(1, 2), bg)
     val validJson =
       CaptureJson.write(
@@ -1103,6 +1084,40 @@ class CaptureJsonTest {
           listOf(DrawableAlternative(listOf(1, 2), bg), DrawableAlternative(listOf(2, 3), border)),
       )
     }
+  }
+
+  @Test
+  fun roundTripsSemanticsSelectedAndClearingFields() {
+    val selectedTrue =
+      SemanticsAspect(
+        NodeId("c/20"),
+        rect,
+        "compose c/20",
+        selected = true,
+        mergesDescendants = true,
+      )
+    val selectedFalse = SemanticsAspect(NodeId("c/21"), rect, "compose c/21", selected = false)
+    val clearing = SemanticsAspect(NodeId("c/22"), rect, "compose c/22", isClearingSemantics = true)
+    val plain = SemanticsAspect(NodeId("c/23"), rect, "compose c/23", role = "Button")
+    val result =
+      CaptureResult(DENSITY, CONDITIONS, listOf(selectedTrue, selectedFalse, clearing, plain))
+    val json = CaptureJson.write(result)
+
+    assertThat(CaptureJson.read(json)).isEqualTo(result)
+    assertThat(json).contains(""""selected":true""")
+    assertThat(json).contains(""""selected":false""")
+    assertThat(json).contains(""""isClearingSemantics":true""")
+    // Only non-null selected (2 of 4) and true isClearingSemantics (1 of 4) are written.
+    assertThat(json.split("\"selected\"")).hasSize(3)
+    assertThat(json.split("\"isClearingSemantics\"")).hasSize(2)
+
+    // Backward compatibility: older JSON without selected or isClearingSemantics reads defaults.
+    val legacyJson = CaptureJson.write(CaptureResult(DENSITY, CONDITIONS, listOf(plain)))
+    assertThat(legacyJson).doesNotContain("selected")
+    assertThat(legacyJson).doesNotContain("isClearingSemantics")
+    val readPlain = CaptureJson.read(legacyJson).aspects.single() as SemanticsAspect
+    assertThat(readPlain.selected).isNull()
+    assertThat(readPlain.isClearingSemantics).isFalse()
   }
 
   private companion object {

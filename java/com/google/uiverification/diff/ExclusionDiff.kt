@@ -149,6 +149,8 @@ internal object ExclusionDiff {
       SemanticsDiff.ACTIONS to Skip.CONTENT,
       SemanticsDiff.CUSTOM_ACTIONS to Skip.CONTENT,
       SemanticsDiff.MERGES_DESCENDANTS to Skip.CONTENT,
+      SemanticsDiff.SELECTED to Skip.CONTENT,
+      SemanticsDiff.CLEARS_SEMANTICS to Skip.CONTENT,
       AccessibilityDiff.LABEL to Skip.CONTENT,
       AccessibilityDiff.ROLE to Skip.CONTENT,
       AccessibilityDiff.STATE to Skip.CONTENT,
