@@ -302,7 +302,11 @@ class VerifierCapture(private val rule: ComposeTestRule) {
             throw e
           } ?: continue
         val run =
-          if (gestureProbes()) withProbes(seam, dir, profile, traced, strict, extras) else traced
+          if (gestureProbes() && !profile.screenOnly) {
+            withProbes(seam, dir, profile, traced, strict, extras)
+          } else {
+            traced
+          }
         CaptureFiles.write(
           dir,
           profile,
@@ -315,6 +319,9 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         val replayWarnings = replayWarnings(run.captures)
         for (line in replayWarnings) logger.warning("ui_verification ${profile.name} $line")
         when {
+          profile.screenOnly -> {
+            // Screen-only profiles run no traces, so there is no trace coverage to report.
+          }
           coverageExploring -> {
             // Written after the coverage exploration, below.
           }
@@ -339,8 +346,9 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         }
         result[profile] = run.captures
       }
-      if (coverageExploring && result.isNotEmpty()) {
-        val first = result.keys.first()
+      val traceProfiles = result.keys.filter { !it.screenOnly }
+      if (coverageExploring && traceProfiles.isNotEmpty()) {
+        val first = traceProfiles.first()
         RuntimeEnvironment.setQualifiers(first.qualifiers)
         RuntimeEnvironment.setFontScale(first.fontScale)
         currentProfile = first
@@ -349,7 +357,8 @@ class VerifierCapture(private val rule: ComposeTestRule) {
         logger.info("ui_verification coverage exploration: ${monotonicMillis() - t0} ms")
         var exploredScore: HandScore? = null
         var firstSuggested: SuggestedCheckState? = null
-        for ((profile, captures) in result) {
+        for (profile in traceProfiles) {
+          val captures = result.getValue(profile)
           val profileDir = File(dir, profile.name)
           // The first profile is scored on the graph; the others by correspondence with it. The
           // policy scores the seam's traces, not the gesture probes derived from them.
@@ -370,7 +379,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
               exploration,
               score,
               profile == first,
-              result.keys.toList(),
+              traceProfiles,
               strict,
               extras,
               firstSuggested,
@@ -547,6 +556,13 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       )
     val screen = screenRun.initial
     val screenOpeningException = screenRun.openingException
+    if (profile.screenOnly) {
+      return ProfileRun(
+        ProfileCaptures(screen, emptyList(), screenOpeningException = screenOpeningException),
+        shard = null,
+        suiteTraceNames = emptyList(),
+      )
+    }
     val rootHash = ScreenAnalysis(screen).abstractState().hash
     val handTraces = handTraces(seam, profile)
     val shots = screenshotSink(File(dir, profile.name), extras, shard)
@@ -1021,13 +1037,17 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     strict: Boolean,
     extras: CaptureExtras,
   ): SuggestedTraceCheck.Result {
+    val activeProfiles = profiles.filter { !it.screenOnly }
+    if (activeProfiles.isEmpty()) {
+      return SuggestedTraceCheck.Result(traces, emptyList(), 0, 0)
+    }
     var kept = traces
     val cuts = ArrayList<String>()
     var dropped = 0
     var limited = 0
     val previousProfile = currentProfile
     try {
-      for ((index, profile) in profiles.withIndex()) {
+      for ((index, profile) in activeProfiles.withIndex()) {
         if (kept.isEmpty()) break
         RuntimeEnvironment.setQualifiers(profile.qualifiers)
         RuntimeEnvironment.setFontScale(profile.fontScale)
@@ -1047,7 +1067,7 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       }
     } finally {
       currentProfile = previousProfile
-      val first = profiles.first()
+      val first = activeProfiles.first()
       RuntimeEnvironment.setQualifiers(first.qualifiers)
       RuntimeEnvironment.setFontScale(first.fontScale)
     }
@@ -2059,9 +2079,11 @@ abstract class VerifierCaptureTest {
 
   companion object {
     /**
-     * Fails with a clear [AssertionError] when at least one trace was captured and every trace
-     * threw an exception while opening (`TraceCapture.openingException`), so a broken classpath or
-     * seam does not report a green capture run.
+     * Fails with a clear [AssertionError] when, for any profile in [captures], either every
+     * captured trace threw an exception while opening (`TraceCapture.openingException`), or the
+     * profile has no traces and the screen capture itself threw while opening
+     * ([ProfileCaptures.screenOpeningException]), so a broken classpath or seam does not report a
+     * green capture run.
      */
     internal fun checkOpened(captures: Map<DisplayProfile, ProfileCaptures>) =
       VerifierCapture.checkOpened(captures)

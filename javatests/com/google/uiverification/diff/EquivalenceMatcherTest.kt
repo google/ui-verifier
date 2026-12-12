@@ -199,6 +199,44 @@ class EquivalenceMatcherTest {
     assertThat(err).startsWith("equivalence_matcher: ")
   }
 
+  @Test
+  fun mixedScreenOnly_legacyWithTracesVsMigratedScreenOnly_flagsMissingTraces() {
+    val dark = DisplayProfile.PHONE_COMPACT_DARK
+    val darkScreenOnly = dark.copy(screenOnly = true)
+    val legacyScreen = capture("Title", gate = null, night = true)
+    val migratedGate =
+      GateFacts(listOf(GateRoot(PxRect(0f, 0f, 720f, 1280f), null, 1, emptyList())))
+    val migratedScreen = capture("Title", gate = migratedGate, night = true)
+    val legacy =
+      mapOf(dark to ProfileCaptures(legacyScreen, listOf(TraceCapture("open", legacyScreen))))
+    val migrated = mapOf(darkScreenOnly to ProfileCaptures(migratedScreen, emptyList()))
+
+    val report = EquivalenceMatcher.match(legacy, migrated)
+
+    assertThat(report.screens.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.traces).containsKey(dark)
+    assertThat(report.traces.getValue(dark).unpaired).hasSize(1)
+    assertThat(report.overall).isEqualTo(Verdict.UNVERIFIED)
+  }
+
+  @Test
+  fun mixedScreenOnly_bothEmptyTraces_matchesWithoutCrashing() {
+    val dark = DisplayProfile.PHONE_COMPACT_DARK
+    val darkScreenOnly = dark.copy(screenOnly = true)
+    val legacyScreen = capture("Title", gate = null, night = true)
+    val migratedGate =
+      GateFacts(listOf(GateRoot(PxRect(0f, 0f, 720f, 1280f), null, 1, emptyList())))
+    val migratedScreen = capture("Title", gate = migratedGate, night = true)
+    val legacy = mapOf(dark to ProfileCaptures(legacyScreen, emptyList()))
+    val migrated = mapOf(darkScreenOnly to ProfileCaptures(migratedScreen, emptyList()))
+
+    val report = EquivalenceMatcher.match(legacy, migrated)
+
+    assertThat(report.screens.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.traces).isEmpty()
+    assertThat(report.overall).isEqualTo(Verdict.MATCHED)
+  }
+
   private var written = 0
 
   private fun write(name: String, side: Map<DisplayProfile, ProfileCaptures>): String {
@@ -230,7 +268,7 @@ class EquivalenceMatcherTest {
     return mapOf(profile to ProfileCaptures(screen, listOf(trace)))
   }
 
-  private fun capture(text: String, gate: GateFacts?): CaptureResult {
+  private fun capture(text: String, gate: GateFacts?, night: Boolean = false): CaptureResult {
     val aspect =
       TextAspect(
         NodeId("0/0"),
@@ -244,7 +282,7 @@ class EquivalenceMatcherTest {
       )
     val state = ScreenState(listOf(aspect), gate = gate)
     val conditions =
-      CaptureConditions(360, 640, 1f, CaptureConditions.LayoutDirection.LTR, false, strict = false)
+      CaptureConditions(360, 640, 1f, CaptureConditions.LayoutDirection.LTR, night, strict = false)
     return CaptureResult(2f, conditions, state, ProbedState(state, emptyList(), null, true))
   }
 

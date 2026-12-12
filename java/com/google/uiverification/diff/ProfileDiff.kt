@@ -42,18 +42,35 @@ object ProfileDiff {
     config: DiffConfig = DiffConfig(),
     strict: Boolean = false,
   ): ProfileReport {
-    val profiles = LinkedHashSet<DisplayProfile>()
-    profiles += legacy.keys
-    profiles += migrated.keys
+    val legacyByKey = LinkedHashMap<DisplayProfile, CaptureResult>()
+    val canonicalByKey = LinkedHashMap<DisplayProfile, DisplayProfile>()
+    for ((profile, capture) in legacy) {
+      val key = profile.displayKey()
+      require(key !in legacyByKey) { "Two profiles are named ${profile.name}" }
+      legacyByKey[key] = capture
+      canonicalByKey[key] = profile
+    }
+    val migratedByKey = LinkedHashMap<DisplayProfile, CaptureResult>()
+    for ((profile, capture) in migrated) {
+      val key = profile.displayKey()
+      require(key !in migratedByKey) { "Two profiles are named ${profile.name}" }
+      migratedByKey[key] = capture
+      val existing = canonicalByKey[key]
+      if (existing == null) {
+        canonicalByKey[key] = profile
+      } else if (existing.screenOnly != profile.screenOnly) {
+        canonicalByKey[key] = key
+      }
+    }
     val names = HashSet<String>()
-    for (profile in profiles) {
+    for (profile in canonicalByKey.values) {
       require(names.add(profile.name)) { "Two profiles are named ${profile.name}" }
     }
     val reports = LinkedHashMap<DisplayProfile, DiffReport>()
     val checks = ArrayList<Check>()
-    for (profile in profiles) {
-      val l = legacy[profile]
-      val m = migrated[profile]
+    for ((key, profile) in canonicalByKey) {
+      val l = legacyByKey[key]
+      val m = migratedByKey[key]
       val legacyValue = describe(profile, l)
       val migratedValue = describe(profile, m)
       val comparable = l != null && m != null && profile.matches(l) && profile.matches(m)
