@@ -522,6 +522,34 @@ class DiffTest {
       .contains("UNVERIFIED screen: probe restored restored -> $reason")
   }
 
+  /** When a capture records why restoring failed, the diff includes that specific detail. */
+  @Test
+  fun screenNotRestoredWithSpecificReason_surfacesRestoreFailureReason() {
+    val screen = probed(listOf(hint("Search", 0f)), listOf(text("1", 0f)))
+    val detail = "window count changed (1 -> 2); text changed (+\"light.turn_on\")"
+    val notRestored =
+      CaptureResult(
+        DENSITY,
+        CONDITIONS,
+        ScreenState(listOf(hint("Search", 0f))),
+        ProbedState(
+          ScreenState(listOf(text("1", 0f))),
+          listOf(ProbedField(NodeId("0"), "1", accepted = true)),
+          unverified = null,
+          restored = false,
+          restoreFailureReason = detail,
+        ),
+      )
+
+    val report = Diff.diff(screen, notRestored)
+
+    assertThat(report.verdict).isEqualTo(UNVERIFIED)
+    assertThat(report.screenChecks)
+      .contains(Check(Diff.PROBE_RESTORED, UNVERIFIED, "restored", "not restored: $detail"))
+    assertThat(ReportText.summary(report))
+      .contains("UNVERIFIED screen: probe restored restored -> not restored: $detail")
+  }
+
   /** The restore is reported even when state B is unverified, which ends the comparison early. */
   @Test
   fun screenNotRestored_isReportedWithAnUnverifiedProbedState() {

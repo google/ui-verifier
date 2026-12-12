@@ -287,6 +287,7 @@ class CaptureJsonTest {
   @Test
   fun roundTripsProbedState() {
     for (reason in listOf(null, "a field did not accept its probe text")) {
+      val restoreReason = if (reason == null) null else "window count changed (1 -> 2)"
       val probed =
         ProbedState(
           state = ScreenState(listOf(text, unverified), nodes),
@@ -297,10 +298,17 @@ class CaptureJsonTest {
             ),
           unverified = reason,
           restored = reason == null,
+          restoreFailureReason = restoreReason,
         )
       val result = CaptureResult(DENSITY, CONDITIONS, ScreenState(listOf(hint), nodes), probed)
 
-      assertThat(CaptureJson.read(CaptureJson.write(result))).isEqualTo(result)
+      val written = CaptureJson.write(result)
+      if (restoreReason == null) {
+        assertThat(written).doesNotContain("restoreFailureReason")
+      } else {
+        assertThat(written).contains("restoreFailureReason")
+      }
+      assertThat(CaptureJson.read(written)).isEqualTo(result)
     }
   }
 
