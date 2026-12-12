@@ -2104,8 +2104,9 @@ abstract class VerifierCaptureTest {
     const val FRAMES_INFINITE_PROPERTY = "ui_verification.frames.infinite"
 
     /**
-     * Step start alignment period in ms ([FrameSampling.stepPeriodMs]); unset uses the default
-     * (`10000` in `compose-to-compose`, `0` in migrations), `0` disables alignment.
+     * Step start alignment period in ms ([FrameSampling.stepPeriodMs]); unset or `0` disables
+     * alignment (default), and `15000` ([FrameSampling.DEFAULT_STEP_PERIOD_MS]) is the recommended
+     * opt-in value for screens with absolute-clock animations.
      */
     const val FRAMES_STEP_PERIOD_MS_PROPERTY = "ui_verification.frames.step_period_ms"
 

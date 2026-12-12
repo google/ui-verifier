@@ -503,6 +503,7 @@ object TraceRunner {
                 clock,
                 state.root,
                 settleHeld,
+                pauseInfiniteAnimations = extras.settleDurationMs == null,
               ) {
                 setInfiniteAnimationsRunning(it)
               }
@@ -657,7 +658,14 @@ object TraceRunner {
         for (k in 0 until index) {
           val stepPeriodMs = extras.frames?.effectiveStepPeriodMs(extras.comparison) ?: 0L
           if (k > 0 && stepPeriodMs > 0L) {
-            alignStepStart(retryStartMs, stepPeriodMs, clock, retry.root, settleHeld) {
+            alignStepStart(
+              retryStartMs,
+              stepPeriodMs,
+              clock,
+              retry.root,
+              settleHeld,
+              pauseInfiniteAnimations = extras.settleDurationMs == null,
+            ) {
               setInfiniteAnimationsRunning(it)
             }
           }
@@ -668,7 +676,14 @@ object TraceRunner {
         val unusedPrefixEffects = SideEffectCollector.collect(retry.sideEffectSource)
         val stepPeriodMs = extras.frames?.effectiveStepPeriodMs(extras.comparison) ?: 0L
         if (index > 0 && stepPeriodMs > 0L) {
-          alignStepStart(retryStartMs, stepPeriodMs, clock, retry.root, settleHeld) {
+          alignStepStart(
+            retryStartMs,
+            stepPeriodMs,
+            clock,
+            retry.root,
+            settleHeld,
+            pauseInfiniteAnimations = extras.settleDurationMs == null,
+          ) {
             setInfiniteAnimationsRunning(it)
           }
         }
@@ -740,6 +755,18 @@ object TraceRunner {
   }
 
   /**
+   * Milliseconds to advance from [elapsedMs] (since trace start) to reach the next strict multiple
+   * of [periodMs] (always in `1..periodMs`). Advancing uniformly at every multiple prevents a step
+   * that took 0 ms (landing on `k * periodMs`) from splitting from one that took 16 ms (landing on
+   * `(k + 1) * periodMs`).
+   */
+  internal fun stepAlignmentGap(elapsedMs: Long, periodMs: Long): Long {
+    require(periodMs > 0L) { "periodMs must be positive: $periodMs" }
+    val elapsed = elapsedMs.coerceAtLeast(0L)
+    return periodMs - (elapsed % periodMs)
+  }
+
+  /**
    * Advances [clock] to the next multiple of [periodMs] after [traceStartMs] so that each step
    * starts at the same virtual time on both sides even when an earlier step settled sooner.
    */
@@ -749,13 +776,12 @@ object TraceRunner {
     clock: TraceClock,
     root: View,
     settleHeld: (View) -> Boolean,
+    pauseInfiniteAnimations: Boolean,
     setInfiniteAnimationsRunning: (Boolean) -> Unit,
   ) {
-    val elapsed = (SystemClock.uptimeMillis() - traceStartMs).coerceAtLeast(0L)
-    val nextStart = (elapsed / periodMs + 1) * periodMs
-    val gap = nextStart - elapsed
+    val gap = stepAlignmentGap(SystemClock.uptimeMillis() - traceStartMs, periodMs)
     if (gap > 0L) {
-      setInfiniteAnimationsRunning(false)
+      if (pauseInfiniteAnimations) setInfiniteAnimationsRunning(false)
       val focusedClock = WindowFocus.following(clock, root)
       AppExceptions.app { focusedClock.advance(gap) }
       settleHeld(root)
