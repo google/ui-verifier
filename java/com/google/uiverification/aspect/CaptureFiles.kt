@@ -296,12 +296,25 @@ object CaptureFiles {
       allCaptures.add(read(src, allShards = false))
     }
     require(allCaptures.isNotEmpty()) { "None of the capture directories exists: $sourceDirs" }
-    val allProfiles = LinkedHashSet<DisplayProfile>()
+    val allCapturesByKey = ArrayList<Map<DisplayProfile, ProfileCaptures>>(allCaptures.size)
+    val mergedProfiles = LinkedHashMap<DisplayProfile, DisplayProfile>()
     for (capMap in allCaptures) {
-      allProfiles.addAll(capMap.keys)
+      val byKey = LinkedHashMap<DisplayProfile, ProfileCaptures>(capMap.size)
+      for ((profile, captures) in capMap) {
+        val key = profile.displayKey()
+        byKey[key] = captures
+        val existing = mergedProfiles[key]
+        if (existing == null) {
+          mergedProfiles[key] = profile
+        } else if (existing.screenOnly != profile.screenOnly) {
+          // Mixed shards: only treat as screenOnly if every shard declared screenOnly = true.
+          mergedProfiles[key] = key
+        }
+      }
+      allCapturesByKey.add(byKey)
     }
     // The shards of a profile may be spread over the directories; together they must be all.
-    for (profile in allProfiles) {
+    for (profile in mergedProfiles.values) {
       val shardFiles = ArrayList<File>()
       for (src in sourceDirs) {
         val srcPDir = File(src, profile.name)
@@ -310,7 +323,7 @@ object CaptureFiles {
       }
       if (shardFiles.isNotEmpty()) checkAllShards(shardFiles, "$sourceDirs (${profile.name})")
     }
-    for (profile in allProfiles) {
+    for ((key, profile) in mergedProfiles) {
       val pDir = File(targetDir, profile.name)
       check(pDir.isDirectory || pDir.mkdirs()) { "Cannot create $pDir" }
       writeAtomic(File(pDir, PROFILE_FILE), profileToJson(profile).toString())
@@ -336,8 +349,8 @@ object CaptureFiles {
         }
       }
 
-      for (capMap in allCaptures) {
-        val profCap = capMap[profile] ?: continue
+      for (capMap in allCapturesByKey) {
+        val profCap = capMap[key] ?: continue
         if (screenCapture == null) {
           screenCapture = profCap.screen
         } else {
@@ -358,8 +371,8 @@ object CaptureFiles {
       val screen =
         checkNotNull(screenCapture) { "No screen capture found for profile ${profile.name}" }
       writeAtomic(File(pDir, SCREEN_FILE), CaptureJson.write(screen))
-      for (capMap in allCaptures) {
-        val n = capMap[profile]?.nondeterminism ?: continue
+      for (capMap in allCapturesByKey) {
+        val n = capMap[key]?.nondeterminism ?: continue
         writeAtomic(File(pDir, LegacyNondeterminism.FILE), LegacyNondeterminism.write(n))
         break
       }
@@ -572,6 +585,7 @@ object CaptureFiles {
     put("fontScale", profile.fontScale)
     put("layoutDirection", profile.layoutDirection.name)
     put("night", profile.night)
+    if (profile.screenOnly) put("screenOnly", true)
   }
 
   private fun profileFromJson(o: JsonObject): DisplayProfile =
@@ -584,6 +598,7 @@ object CaptureFiles {
       layoutDirection =
         field(o, "layoutDirection") { CaptureConditions.LayoutDirection.valueOf(it.content) },
       night = field(o, "night") { it.boolean },
+      screenOnly = if ("screenOnly" in o) field(o, "screenOnly") { it.boolean } else false,
     )
 
   private fun parse(file: File): JsonObject {

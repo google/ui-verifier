@@ -111,8 +111,32 @@ object EquivalenceMatcher {
     val referenceScreens = reference.mapValues { it.value.screen }
     val screens =
       ProfileDiff.diff(referenceScreens, candidate.mapValues { it.value.screen }, config, strict)
-    val gates = LinkedHashMap<DisplayProfile, GateReport>()
+    val refByKey = LinkedHashMap<DisplayProfile, Pair<DisplayProfile, ProfileCaptures>>()
+    val canonicalByKey = LinkedHashMap<DisplayProfile, DisplayProfile>()
+    for ((profile, captures) in reference) {
+      val key = profile.displayKey()
+      refByKey[key] = Pair(profile, captures)
+      canonicalByKey[key] = profile
+    }
+    val candByKey = LinkedHashMap<DisplayProfile, Pair<DisplayProfile, ProfileCaptures>>()
     for ((profile, captures) in candidate) {
+      val key = profile.displayKey()
+      candByKey[key] = Pair(profile, captures)
+      val existing = canonicalByKey[key]
+      if (existing == null) {
+        canonicalByKey[key] = profile
+      } else if (existing.screenOnly != profile.screenOnly) {
+        canonicalByKey[key] = key
+      }
+    }
+    val notesByKey = LinkedHashMap<DisplayProfile, List<String>>()
+    for ((profile, list) in coverageNotes) {
+      notesByKey[profile.displayKey()] = list
+    }
+    val gates = LinkedHashMap<DisplayProfile, GateReport>()
+    for ((key, candEntry) in candByKey) {
+      val profile = canonicalByKey.getValue(key)
+      val captures = candEntry.second
       val screenReport = screens.reports[profile]
       gates[profile] =
         MigrationGate.check(
@@ -134,17 +158,31 @@ object EquivalenceMatcher {
           "${candidate.size} profiles",
         )
     }
-    for ((profile, l) in reference) {
-      val m = candidate[profile]
-      if (m == null) {
-        checks +=
-          Check(
-            "$PROFILE_TRACES ${profile.name}",
-            Verdict.UNVERIFIED,
-            "captured",
-            null,
-            Category.BEHAVIOR,
-          )
+    for ((key, refEntry) in refByKey) {
+      val profile = canonicalByKey.getValue(key)
+      val refProfile = refEntry.first
+      val l = refEntry.second
+      val candEntry = candByKey[key]
+      if (candEntry == null) {
+        if (!refProfile.screenOnly) {
+          checks +=
+            Check(
+              "$PROFILE_TRACES ${profile.name}",
+              Verdict.UNVERIFIED,
+              "captured",
+              null,
+              Category.BEHAVIOR,
+            )
+        }
+        continue
+      }
+      val candProfile = candEntry.first
+      val m = candEntry.second
+      if (
+        (refProfile.screenOnly || candProfile.screenOnly) &&
+          l.traces.isEmpty() &&
+          m.traces.isEmpty()
+      ) {
         continue
       }
       traces[profile] =
@@ -158,11 +196,11 @@ object EquivalenceMatcher {
           nondeterminism = l.nondeterminism,
         )
     }
-    for (profile in candidate.keys) {
-      if (profile !in reference) {
+    for ((key, candEntry) in candByKey) {
+      if (key !in refByKey && !candEntry.first.screenOnly) {
         checks +=
           Check(
-            "$PROFILE_TRACES ${profile.name}",
+            "$PROFILE_TRACES ${candEntry.first.name}",
             Verdict.UNVERIFIED,
             null,
             "captured",
@@ -173,14 +211,17 @@ object EquivalenceMatcher {
     // The coverage report never decides and never fails the verdict: a profile whose analysis fails
     // has no report.
     val coverage = LinkedHashMap<DisplayProfile, TraceCoverageReport>()
-    for ((profile, l) in reference) {
+    for ((key, refEntry) in refByKey) {
+      val profile = canonicalByKey.getValue(key)
+      val refProfile = refEntry.first
+      val l = refEntry.second
+      val candProfile = candByKey[key]?.first
+      if ((refProfile.screenOnly || candProfile?.screenOnly == true) && l.traces.isEmpty()) {
+        continue
+      }
       try {
         coverage[profile] =
-          TraceCoverage.analyze(
-            l,
-            profileName = profile.name,
-            notes = coverageNotes[profile].orEmpty(),
-          )
+          TraceCoverage.analyze(l, profileName = profile.name, notes = notesByKey[key].orEmpty())
       } catch (e: Exception) {
         System.err.println("trace coverage of ${profile.name} unavailable: $e")
       }

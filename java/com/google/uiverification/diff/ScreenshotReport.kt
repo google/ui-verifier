@@ -29,7 +29,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * The screenshots of two captures side by side, as an HTML page for developers (docs/screenshots.md).
+ * The screenshots of two captures side by side, as an HTML page for developers
+ * (docs/screenshots.md).
  *
  * **Tree.** The traces of a profile share their first steps: `swipe item1, long click item2` and
  * `swipe item1, click item2` both start with `swipe item1`. The page shows each distinct prefix of
@@ -86,8 +87,21 @@ object ScreenshotReport {
       append("</a>")
     }
     append("</nav></header>\n")
+    val migratedByKey = LinkedHashMap<DisplayProfile, ProfileCaptures>()
+    for ((profile, captures) in migrated) {
+      migratedByKey[profile.displayKey()] = captures
+    }
+    val screenReportsByKey = LinkedHashMap<DisplayProfile, DiffReport>()
+    for ((profile, screenReport) in report.screens.reports) {
+      screenReportsByKey[profile.displayKey()] = screenReport
+    }
+    val traceReportsByKey = LinkedHashMap<DisplayProfile, TraceSuiteReport>()
+    for ((profile, traceReport) in report.traces) {
+      traceReportsByKey[profile.displayKey()] = traceReport
+    }
     for ((profile, l) in legacy) {
-      val m = migrated[profile]
+      val key = profile.displayKey()
+      val m = migratedByKey[key]
       appendLine("<section id=\"${anchor(profile.name)}\">")
       appendLine("<h2>${escape(profile.name)}</h2>")
       if (m == null) {
@@ -97,11 +111,11 @@ object ScreenshotReport {
       }
       if (l.traces.isEmpty()) {
         append("<p class=\"muted\">No traces.</p>\n<ul class=\"tree\">\n")
-        screenNode(report.screens.reports[profile], Pair(left, right))
+        screenNode(screenReportsByKey[key], Pair(left, right))
         append("</ul>\n</section>\n")
         continue
       }
-      val suite = report.traces[profile]
+      val suite = traceReportsByKey[key]
       val tree = tree(l.traces)
       val motion =
         if (report.config.frames == DiffConfig.Mode.OFF) emptyList()

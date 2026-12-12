@@ -72,10 +72,14 @@ class ArticleSeam : VerifierSeam() {
 *   `imageCandidates()`: drawables that images are named after in reports.
 *   `profiles()`: the display profiles to capture under, by default
     `DisplayProfile.STANDARD` (`phone_compact`, `phone_tall`, `tablet`). Use
+    `DisplayProfile.TWO_TIER` for orthogonal two-tier execution (full traces
+    and auto-exploration on `phone_compact`, opening-screen-only checks on
+    `phone_compact_dark`, `phone_tall`, and `tablet` via `screenOnly = true`),
     `DisplayProfile.STANDARD_WITH_DARK` (which adds
-    `DisplayProfile.PHONE_COMPACT_DARK` with `UI_MODE_NIGHT_YES`) or custom
-    `DisplayProfile` instances (paired with `onProfileSetup(profile)`) to
-    verify dark and custom app themes.
+    `DisplayProfile.PHONE_COMPACT_DARK` with `UI_MODE_NIGHT_YES` and full
+    traces on every profile), or custom `DisplayProfile` instances (paired with
+    `onProfileSetup(profile)` and optional `screenOnly = true`) to verify dark
+    and custom app themes without multiplying trace execution time.
 *   `adapters()`: capture adapters of libraries, by default
     `MaterialAdapters.ALL`.
 *   `timeZone()` and `locale()`: the default time zone and the locale of the

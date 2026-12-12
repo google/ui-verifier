@@ -322,4 +322,6 @@ tasks.register('uiVerifierReport', JavaExec) {
   `adjustResize` focus-loss cycles (e.g. `OutlinedTextField` inside `ViewPager2` or
   `BottomSheetDialogFragment`) are not simulated by Robolectric; run a quick device/emulator
   focus smoke check when migrating editable text fields inside those hosts.
-- No per-trace filter property: speed up with profile subsets, sharding, or hand traces.
+- No per-trace filter property: speed up with `DisplayProfile.TWO_TIER` (or `screenOnly = true`
+  on secondary profiles), profile subsets (`-Dui_verification.profiles=phone_compact`), sharding,
+  or hand traces.
