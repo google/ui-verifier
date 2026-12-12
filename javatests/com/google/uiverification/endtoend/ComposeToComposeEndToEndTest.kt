@@ -16,9 +16,15 @@
 
 package com.google.uiverification.endtoend
 
+import android.graphics.Color as AndroidColor
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +62,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -144,9 +151,7 @@ class ComposeToComposeEndToEndTest {
 
     val droppedClick =
       compare(
-        base = {
-          Box(Modifier.size(100.dp, 48.dp).clickable {}) { Text("Save") }
-        },
+        base = { Box(Modifier.size(100.dp, 48.dp).clickable {}) { Text("Save") } },
         candidate = { Box(Modifier.size(100.dp, 48.dp)) { Text("Save") } },
       )
     assertWithMessage(ReportText.summary(droppedClick))
@@ -155,12 +160,8 @@ class ComposeToComposeEndToEndTest {
 
     val changedDesc =
       compare(
-        base = {
-          Box(Modifier.size(48.dp).semantics { contentDescription = "Delete" })
-        },
-        candidate = {
-          Box(Modifier.size(48.dp).semantics { contentDescription = "Remove" })
-        },
+        base = { Box(Modifier.size(48.dp).semantics { contentDescription = "Delete" }) },
+        candidate = { Box(Modifier.size(48.dp).semantics { contentDescription = "Remove" }) },
       )
     assertWithMessage(ReportText.summary(changedDesc))
       .that(changedDesc.developerVerdict)
@@ -472,9 +473,7 @@ class ComposeToComposeEndToEndTest {
     val content: @Composable () -> Unit = {
       Box(Modifier.size(100.dp)) {
         Box(
-          Modifier.size(50.dp).graphicsLayer {
-            compositingStrategy = CompositingStrategy.Offscreen
-          }
+          Modifier.size(50.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         ) {
           Box(Modifier.offset(x = 40.dp).size(25.dp).background(BLUE))
         }
@@ -513,10 +512,150 @@ class ComposeToComposeEndToEndTest {
       .isNotEqualTo(Verdict.UNMATCHED)
   }
 
-  private fun compare(
-    base: @Composable () -> Unit,
-    candidate: @Composable () -> Unit,
-  ): DiffReport {
+  @Test
+  fun hybridComposeWithEmbeddedAndroidView_scopesStrictnessToComposeSubtree() {
+    fun screen(
+      androidViewBg: Int = AndroidColor.LTGRAY,
+      androidViewDesc: String = "Embedded banner",
+      androidViewText: String = "Legacy widget",
+      androidViewClickable: Boolean = true,
+      composeBg: Color = BLUE,
+      composeBorder: Color = RED,
+      composeDesc: String = "Compose card",
+      composeClickable: Boolean = true,
+    ): @Composable () -> Unit = {
+      Column(Modifier.padding(16.dp)) {
+        val cardModifier =
+          Modifier.size(160.dp, 56.dp)
+            .background(composeBg)
+            .border(2.dp, composeBorder)
+            .let { if (composeClickable) it.clickable {} else it }
+            .semantics { contentDescription = composeDesc }
+        Box(cardModifier) { Text("Compose body") }
+        AndroidView(
+          factory = { context ->
+            TextView(context).apply {
+              text = androidViewText
+              setBackgroundColor(androidViewBg)
+              contentDescription = androidViewDesc
+              if (androidViewClickable) setOnClickListener {}
+            }
+          },
+          modifier = Modifier.size(160.dp, 56.dp),
+        )
+      }
+    }
+
+    val identical = compare(base = screen(), candidate = screen())
+    assertWithMessage(ReportText.summary(identical))
+      .that(identical.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    // Changing embedded AndroidView background, contentDescription, and clickability stays
+    // report-only (MATCHED developerVerdict).
+    val androidViewChromeChanged =
+      compare(
+        base = screen(),
+        candidate =
+          screen(
+            androidViewBg = AndroidColor.YELLOW,
+            androidViewDesc = "Different embedded description",
+            androidViewClickable = false,
+          ),
+      )
+    assertWithMessage(ReportText.summary(androidViewChromeChanged))
+      .that(androidViewChromeChanged.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+    assertThat(androidViewChromeChanged.unpairedDrawables).isNotEmpty()
+
+    // Core aspects inside AndroidView (text) still decide.
+    val androidViewTextChanged =
+      compare(base = screen(), candidate = screen(androidViewText = "Broken widget"))
+    assertWithMessage(ReportText.summary(androidViewTextChanged))
+      .that(androidViewTextChanged.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+
+    // Compose-side background, border, description, and clickable regressions still fail.
+    assertWithMessage("Compose background change")
+      .that(compare(base = screen(), candidate = screen(composeBg = RED)).developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage("Compose border change")
+      .that(compare(base = screen(), candidate = screen(composeBorder = BLUE)).developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage("Compose description change")
+      .that(
+        compare(base = screen(), candidate = screen(composeDesc = "Other card")).developerVerdict
+      )
+      .isEqualTo(Verdict.UNMATCHED)
+    assertWithMessage("Compose clickable dropped")
+      .that(compare(base = screen(), candidate = screen(composeClickable = false)).developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+  }
+
+  @Test
+  fun hybridViewScreenHostingComposeView_scopesStrictnessToComposeSubtree() {
+    fun buildHybridView(
+      siblingBg: Int = AndroidColor.LTGRAY,
+      siblingDesc: String = "Sibling banner",
+      siblingText: String = "Sibling view",
+      composeBg: Color = BLUE,
+    ): View =
+      LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(
+          TextView(activity).apply {
+            text = siblingText
+            setBackgroundColor(siblingBg)
+            contentDescription = siblingDesc
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120)
+          }
+        )
+        addView(
+          ComposeView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200)
+            setContent {
+              Box(Modifier.size(160.dp, 56.dp).background(composeBg)) { Text("Hosted Compose") }
+            }
+          }
+        )
+      }
+
+    fun compareHybrid(base: View, candidate: View): DiffReport {
+      val left = CaptureJson.read(CaptureJson.write(captureViewWithProbe(base)))
+      val right = CaptureJson.read(CaptureJson.write(captureViewWithProbe(candidate)))
+      return Diff.diff(left, right)
+    }
+
+    val identical = compareHybrid(buildHybridView(), buildHybridView())
+    assertWithMessage(ReportText.summary(identical))
+      .that(identical.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    // Changing sibling View background & contentDescription stays report-only.
+    val siblingChromeChanged =
+      compareHybrid(
+        buildHybridView(),
+        buildHybridView(siblingBg = AndroidColor.CYAN, siblingDesc = "Updated sibling banner"),
+      )
+    assertWithMessage(ReportText.summary(siblingChromeChanged))
+      .that(siblingChromeChanged.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    // Changing sibling View text still fails.
+    val siblingTextChanged =
+      compareHybrid(buildHybridView(), buildHybridView(siblingText = "Broken sibling"))
+    assertWithMessage(ReportText.summary(siblingTextChanged))
+      .that(siblingTextChanged.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+
+    // Changing hosted Compose card background still fails.
+    val composeChanged = compareHybrid(buildHybridView(), buildHybridView(composeBg = RED))
+    assertWithMessage(ReportText.summary(composeChanged))
+      .that(composeChanged.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+  }
+
+  private fun compare(base: @Composable () -> Unit, candidate: @Composable () -> Unit): DiffReport {
     val left = CaptureJson.read(CaptureJson.write(captureWithProbe(base)))
     val right = CaptureJson.read(CaptureJson.write(captureWithProbe(candidate)))
     return Diff.diff(left, right)
@@ -533,8 +672,11 @@ class ComposeToComposeEndToEndTest {
     )
   }
 
-  private fun captureWithProbe(content: @Composable () -> Unit): CaptureResult {
-    activity.setContentView(ComposeView(activity).apply { setContent(content) })
+  private fun captureWithProbe(content: @Composable () -> Unit): CaptureResult =
+    captureViewWithProbe(ComposeView(activity).apply { setContent(content) })
+
+  private fun captureViewWithProbe(view: View): CaptureResult {
+    activity.setContentView(view)
     val root = activity.window.decorView
     val idle = { shadowOf(Looper.getMainLooper()).idle() }
     return TextProbe.capture(

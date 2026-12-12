@@ -29,6 +29,7 @@ import com.google.uiverification.aspect.ExcludedRegionAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.InkAspect
 import com.google.uiverification.aspect.NodeId
+import com.google.uiverification.aspect.NodeOrigin
 import com.google.uiverification.aspect.ProbedState
 import com.google.uiverification.aspect.PxRect
 import com.google.uiverification.aspect.ScreenState
@@ -76,8 +77,13 @@ import java.util.IdentityHashMap
  * [CaptureResult.comparison], checked as the screen check [COMPARISON]), the affordance, content
  * description, and drawable findings decide instead, as findings of the screen: the same components
  * are on both sides, so they cannot differ for the reasons above (docs/diff.md, "Compose-to-Compose
- * comparisons"). The captures then also hold the Compose semantics of their nodes (
- * [SemanticsAspect]), which [SemanticsDiff] compares, and which decide too.
+ * comparisons"). On hybrid View + Compose screens, those Compose-to-Compose deciding rules are
+ * scoped to non-View aspects ([NodeOrigin.COMPOSE] or unrecorded origin): aspects originating from
+ * View nodes ([NodeOrigin.VIEW], [NodeOrigin.EMBEDDED_VIEW], [NodeOrigin.HOST]) keep migration
+ * report-only rules for affordances, descriptions, and drawables, while core aspects (text, images,
+ * toggles, enabled/focused states) still decide on both toolkits. The captures then also hold the
+ * Compose semantics of their nodes ([SemanticsAspect]), which [SemanticsDiff] compares, and which
+ * decide too.
  *
  * **Accessibility.** Focus stops built from accessibility snapshots are compared by
  * [AccessibilityDiff], when enabled ([DiffConfig.accessibility]). In strict mode they decide the
@@ -832,11 +838,35 @@ object Diff {
     val legacyDrawables = legacyDrawablesLeft.filterIsInstance<DrawableAspect>()
     val migratedDrawables = migratedDrawablesLeft.filterIsInstance<DrawableAspect>()
     if (composeToCompose) {
+      val legacyOrigins = originsByNodeId(legacyState)
+      val migratedOrigins = originsByNodeId(migratedState)
+      val legacyEmbeddedHosts = embeddedViewHostIds(legacyState)
+      val migratedEmbeddedHosts = embeddedViewHostIds(migratedState)
+      val legacyComposeDrawables = ArrayList<DrawableAspect>()
+      for (drawable in legacyDrawables) {
+        if (
+          isViewOrigin(drawable.nodeId, legacyOrigins) || drawable.nodeId in legacyEmbeddedHosts
+        ) {
+          unpairedDrawables += drawable
+        } else {
+          legacyComposeDrawables += drawable
+        }
+      }
+      val migratedComposeDrawables = ArrayList<DrawableAspect>()
+      for (drawable in migratedDrawables) {
+        if (
+          isViewOrigin(drawable.nodeId, migratedOrigins) || drawable.nodeId in migratedEmbeddedHosts
+        ) {
+          unpairedDrawables += drawable
+        } else {
+          migratedComposeDrawables += drawable
+        }
+      }
       compareComposeDrawables(
         legacyState,
         migratedState,
-        legacyDrawables,
-        migratedDrawables,
+        legacyComposeDrawables,
+        migratedComposeDrawables,
         legacyUnverified,
         migratedUnverified,
         tolerances,
@@ -1256,10 +1286,7 @@ object Diff {
    * Maps each drawable in [remaining] (an in-order subsequence of [allAspects]) to its exact index
    * in [allAspects] by reference, preserving distinct indices even for duplicate equal drawables.
    */
-  private fun aspectIndicesOf(
-    allAspects: List<Aspect>,
-    remaining: List<DrawableAspect>,
-  ): IntArray {
+  private fun aspectIndicesOf(allAspects: List<Aspect>, remaining: List<DrawableAspect>): IntArray {
     val indices = IntArray(remaining.size)
     var searchFrom = 0
     for (k in remaining.indices) {
@@ -1536,31 +1563,133 @@ object Diff {
     composeToCompose: Boolean,
   ): SemanticsFindings {
     val scope = AnchorScope.of(legacy, migrated)
-    val affordances = compareAffordances(legacy.aspects, migrated.aspects, scope)
-    val descriptions = compareDescriptions(legacy.aspects, migrated.aspects, scope)
     val legacySemantics = legacy.aspectsOf<SemanticsAspect>()
     val migratedSemantics = migrated.aspectsOf<SemanticsAspect>()
-    return if (composeToCompose) {
-      val legacyUnverified = legacy.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
-      val migratedUnverified = migrated.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
-      val semantics =
-        compareComposeSemantics(
-          legacySemantics,
-          migratedSemantics,
-          scope,
-          legacyUnverified,
-          migratedUnverified,
-        )
-      val deciding =
-        ExclusionDiff.apply(legacy, migrated, exclusions, affordances + descriptions + semantics)
-      SemanticsFindings(deciding, emptyList(), emptyList())
-    } else {
+    if (!composeToCompose) {
       require(legacySemantics.isEmpty() && migratedSemantics.isEmpty()) {
         "Compose semantics are compared only when both captures assert " +
           Comparison.COMPOSE_TO_COMPOSE.jsonName
       }
-      SemanticsFindings(emptyList(), affordances, descriptions)
+      val affordances =
+        compareAffordances(
+          legacy.aspectsOf<AffordanceAspect>(),
+          migrated.aspectsOf<AffordanceAspect>(),
+          scope,
+        )
+      val descriptions =
+        compareDescriptions(
+          legacy.aspectsOf<ContentDescriptionAspect>(),
+          migrated.aspectsOf<ContentDescriptionAspect>(),
+          scope,
+        )
+      return SemanticsFindings(emptyList(), affordances, descriptions)
     }
+
+    val legacyOrigins = originsByNodeId(legacy)
+    val migratedOrigins = originsByNodeId(migrated)
+
+    val legacyComposeAffordances = ArrayList<AffordanceAspect>()
+    val legacyViewAffordances = ArrayList<AffordanceAspect>()
+    for (aspect in legacy.aspectsOf<AffordanceAspect>()) {
+      if (isViewOrigin(aspect.nodeId, legacyOrigins)) {
+        legacyViewAffordances += aspect
+      } else {
+        legacyComposeAffordances += aspect
+      }
+    }
+    val migratedComposeAffordances = ArrayList<AffordanceAspect>()
+    val migratedViewAffordances = ArrayList<AffordanceAspect>()
+    for (aspect in migrated.aspectsOf<AffordanceAspect>()) {
+      if (isViewOrigin(aspect.nodeId, migratedOrigins)) {
+        migratedViewAffordances += aspect
+      } else {
+        migratedComposeAffordances += aspect
+      }
+    }
+
+    val legacyComposeDescriptions = ArrayList<ContentDescriptionAspect>()
+    val legacyViewDescriptions = ArrayList<ContentDescriptionAspect>()
+    for (aspect in legacy.aspectsOf<ContentDescriptionAspect>()) {
+      if (isViewOrigin(aspect.nodeId, legacyOrigins)) {
+        legacyViewDescriptions += aspect
+      } else {
+        legacyComposeDescriptions += aspect
+      }
+    }
+    val migratedComposeDescriptions = ArrayList<ContentDescriptionAspect>()
+    val migratedViewDescriptions = ArrayList<ContentDescriptionAspect>()
+    for (aspect in migrated.aspectsOf<ContentDescriptionAspect>()) {
+      if (isViewOrigin(aspect.nodeId, migratedOrigins)) {
+        migratedViewDescriptions += aspect
+      } else {
+        migratedComposeDescriptions += aspect
+      }
+    }
+
+    val composeAffordances =
+      compareAffordances(legacyComposeAffordances, migratedComposeAffordances, scope)
+    val viewAffordances = compareAffordances(legacyViewAffordances, migratedViewAffordances, scope)
+    val composeDescriptions =
+      compareDescriptions(legacyComposeDescriptions, migratedComposeDescriptions, scope)
+    val viewDescriptions =
+      compareDescriptions(legacyViewDescriptions, migratedViewDescriptions, scope)
+
+    val legacyUnverified = legacy.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
+    val migratedUnverified = migrated.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
+    val semantics =
+      compareComposeSemantics(
+        legacySemantics,
+        migratedSemantics,
+        scope,
+        legacyUnverified,
+        migratedUnverified,
+      )
+    val deciding =
+      ExclusionDiff.apply(
+        legacy,
+        migrated,
+        exclusions,
+        composeAffordances + composeDescriptions + semantics,
+      )
+    return SemanticsFindings(deciding, viewAffordances, viewDescriptions)
+  }
+
+  /** Maps each captured node id to its [NodeOrigin], or `null` when none was recorded. */
+  private fun originsByNodeId(state: ScreenState): Map<NodeId, NodeOrigin?> {
+    if (state.nodes.isEmpty()) return emptyMap()
+    val origins = HashMap<NodeId, NodeOrigin?>(state.nodes.size)
+    for (node in state.nodes) {
+      origins[node.id] = node.origin
+    }
+    return origins
+  }
+
+  /**
+   * Whether [nodeId] is known to originate from a View node ([NodeOrigin.VIEW],
+   * [NodeOrigin.EMBEDDED_VIEW], or [NodeOrigin.HOST]) rather than a Compose layout node. Synthetic
+   * states without node origins (`null`) return `false` so unit tests without [ScreenState.nodes]
+   * keep Compose-to-Compose deciding behavior.
+   */
+  private fun isViewOrigin(nodeId: NodeId, origins: Map<NodeId, NodeOrigin?>): Boolean {
+    val origin = origins[nodeId] ?: return false
+    return origin != NodeOrigin.COMPOSE
+  }
+
+  /**
+   * Returns the [NodeId]s that directly host an embedded View (`AndroidView` interop `LayoutNode`s,
+   * identified structurally as the [CaptureNode.parentId] of any [NodeOrigin.EMBEDDED_VIEW] node).
+   * Their Compose `drawBehind` modifier paints the embedded View itself, so their [DrawableAspect]s
+   * stay report-only in Compose-to-Compose rather than failing on embedded View chrome.
+   */
+  private fun embeddedViewHostIds(state: ScreenState): Set<NodeId> {
+    if (state.nodes.isEmpty()) return emptySet()
+    val hosts = HashSet<NodeId>()
+    for (node in state.nodes) {
+      if (node.origin == NodeOrigin.EMBEDDED_VIEW) {
+        node.parentId?.let { hosts += it }
+      }
+    }
+    return hosts
   }
 
   /**
@@ -1591,18 +1720,12 @@ object Diff {
    * comes from the accessibility node, which is observed regardless.
    */
   private fun compareAffordances(
-    legacy: List<Aspect>,
-    migrated: List<Aspect>,
+    legacy: List<AffordanceAspect>,
+    migrated: List<AffordanceAspect>,
     scope: AnchorScope,
   ): List<Finding> {
     val findings = ArrayList<Finding>()
-    val affordances =
-      AspectMatcher.match(
-        legacy.filterIsInstance<AffordanceAspect>(),
-        migrated.filterIsInstance<AffordanceAspect>(),
-        scope,
-        AffordanceDiff::content,
-      )
+    val affordances = AspectMatcher.match(legacy, migrated, scope, AffordanceDiff::content)
     for (match in affordances.matches) {
       findings += AffordanceDiff.compare(match.legacy, match.migrated)
     }
@@ -1620,16 +1743,11 @@ object Diff {
    * which is observed regardless.
    */
   private fun compareDescriptions(
-    legacy: List<Aspect>,
-    migrated: List<Aspect>,
+    legacy: List<ContentDescriptionAspect>,
+    migrated: List<ContentDescriptionAspect>,
     scope: AnchorScope,
   ): List<Finding> {
-    val result =
-      ContentDescriptionDiff.pair(
-        legacy.filterIsInstance<ContentDescriptionAspect>(),
-        migrated.filterIsInstance<ContentDescriptionAspect>(),
-        scope,
-      )
+    val result = ContentDescriptionDiff.pair(legacy, migrated, scope)
     val findings = ArrayList<Finding>()
     for (match in result.matches) {
       findings += ContentDescriptionDiff.compare(match.legacy, match.migrated)

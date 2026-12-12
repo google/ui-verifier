@@ -37,6 +37,7 @@ import com.google.uiverification.aspect.HintAspect
 import com.google.uiverification.aspect.ImageAspect
 import com.google.uiverification.aspect.ImageFingerprint
 import com.google.uiverification.aspect.NodeId
+import com.google.uiverification.aspect.NodeOrigin
 import com.google.uiverification.aspect.PerimeterFingerprint
 import com.google.uiverification.aspect.ProbedField
 import com.google.uiverification.aspect.ProbedState
@@ -1101,10 +1102,7 @@ class DiffTest {
       ScreenState(
         aspects.toList(),
         gate =
-          GateFacts(
-            listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())),
-            windows,
-          ),
+          GateFacts(listOf(GateRoot(PxRect(0f, 100f, 400f, 800f), "list", 0, emptyList())), windows),
       )
     )
 
@@ -1731,6 +1729,164 @@ class DiffTest {
     val report = Diff.diff(leg, mig)
     assertThat(report.verdict).isEqualTo(MATCHED)
     assertThat(report.findings).hasSize(3)
+  }
+
+  @Test
+  fun composeToCompose_hybridViewOriginChangesStayReportOnlyWhileComposeOriginDecides() {
+    val viewBox = PxRect(0f, 0f, 200f, 60f)
+    val embeddedBox = PxRect(0f, 70f, 200f, 130f)
+    val hostBox = PxRect(0f, 140f, 200f, 300f)
+    val composeBox = PxRect(0f, 150f, 200f, 210f)
+    val click = setOf(AffordanceAspect.Action.CLICK)
+    val longClick = setOf(AffordanceAspect.Action.CLICK, AffordanceAspect.Action.LONG_CLICK)
+    val nodes =
+      listOf(
+        CaptureNode(NodeId("v/1"), null, viewBox, origin = NodeOrigin.VIEW),
+        CaptureNode(NodeId("v/host"), null, hostBox, origin = NodeOrigin.HOST),
+        CaptureNode(NodeId("c/1"), NodeId("v/host"), composeBox, origin = NodeOrigin.COMPOSE),
+        CaptureNode(NodeId("c/2"), NodeId("v/host"), embeddedBox, origin = NodeOrigin.COMPOSE),
+        CaptureNode(NodeId("c/2/e"), NodeId("c/2"), embeddedBox, origin = NodeOrigin.EMBEDDED_VIEW),
+      )
+
+    fun state(
+      viewBg: String = STAR,
+      viewActions: Set<AffordanceAspect.Action> = click,
+      viewDesc: String = "View label",
+      viewText: String = "View title",
+      embeddedBg: String = STAR,
+      embeddedDesc: String = "Embedded label",
+      embeddedImage: String = STAR,
+      hostBg: String = STAR,
+      composeBg: String = BLUE_BODY,
+      composeActions: Set<AffordanceAspect.Action> = click,
+      composeDesc: String = "Compose label",
+    ): CaptureResult =
+      composeCapture(
+        ScreenState(
+          aspects =
+            listOf(
+              text(viewText, 0f).copy(nodeId = NodeId("v/1")),
+              DrawableAspect(NodeId("v/1"), viewBox, "view", ImageFingerprint(viewBg)),
+              AffordanceAspect(NodeId("v/1"), viewBox, "view", viewActions, true, null),
+              ContentDescriptionAspect(NodeId("v/1"), viewBox, "view", viewDesc),
+              ImageAspect(
+                NodeId("c/2/e"),
+                embeddedBox,
+                "embedded",
+                ImageFingerprint(embeddedImage),
+              ),
+              DrawableAspect(
+                NodeId("c/2/e"),
+                embeddedBox,
+                "embedded",
+                ImageFingerprint(embeddedBg),
+              ),
+              ContentDescriptionAspect(NodeId("c/2/e"), embeddedBox, "embedded", embeddedDesc),
+              DrawableAspect(NodeId("v/host"), hostBox, "host", ImageFingerprint(hostBg)),
+              drawable("c/1", composeBox, composeBg, RED_PERIM),
+              AffordanceAspect(NodeId("c/1"), composeBox, "compose", composeActions, true, null),
+              ContentDescriptionAspect(NodeId("c/1"), composeBox, "compose", composeDesc),
+            ),
+          nodes = nodes,
+        )
+      )
+
+    val base = state()
+
+    // Changing View, embedded View, and Host drawables, affordances, and descriptions stays
+    // report-only (MATCHED developerVerdict).
+    val viewOnlyChanges =
+      Diff.diff(
+        base,
+        state(
+          viewBg = HEART,
+          viewActions = longClick,
+          viewDesc = "Changed View label",
+          embeddedBg = HEART,
+          embeddedDesc = "Changed embedded label",
+          hostBg = HEART,
+        ),
+      )
+    assertThat(viewOnlyChanges.developerVerdict).isEqualTo(MATCHED)
+    assertThat(viewOnlyChanges.verdict).isEqualTo(MATCHED)
+    assertThat(viewOnlyChanges.unpairedDrawables).hasSize(6)
+    assertThat(summary(viewOnlyChanges.affordances)).containsExactly("UNMATCHED actions")
+    assertThat(summary(viewOnlyChanges.descriptions))
+      .containsExactly(
+        "UNMATCHED ${ContentDescriptionDiff.DESCRIPTION}",
+        "UNMATCHED ${ContentDescriptionDiff.DESCRIPTION}",
+      )
+
+    // Core View aspects (text and image) still decide!
+    val viewTextChanged = Diff.diff(base, state(viewText = "Broken View title"))
+    assertThat(viewTextChanged.developerVerdict).isEqualTo(UNMATCHED)
+    val embeddedImageChanged = Diff.diff(base, state(embeddedImage = HEART))
+    assertThat(embeddedImageChanged.developerVerdict).isEqualTo(UNMATCHED)
+
+    // Compose-origin drawable, affordance, and description changes still decide!
+    assertThat(Diff.diff(base, state(composeBg = HEART)).developerVerdict).isEqualTo(UNMATCHED)
+    assertThat(Diff.diff(base, state(composeActions = longClick)).developerVerdict)
+      .isEqualTo(UNMATCHED)
+    assertThat(Diff.diff(base, state(composeDesc = "Changed Compose")).developerVerdict)
+      .isEqualTo(UNMATCHED)
+  }
+
+  @Test
+  fun composeToCompose_hybridDrawableAlternativeIndicesSurvivePrecedingViewDrawables() {
+    val decorBounds = PxRect(0f, 0f, 800f, 1600f)
+    val embeddedBounds = PxRect(0f, 420f, 400f, 520f)
+    val cardBounds = PxRect(0f, 0f, 600f, 400f)
+    val nodes =
+      listOf(
+        CaptureNode(NodeId("0"), null, decorBounds, origin = NodeOrigin.VIEW),
+        CaptureNode(NodeId("c/1"), NodeId("0"), cardBounds, origin = NodeOrigin.COMPOSE),
+        CaptureNode(NodeId("c/2"), NodeId("0"), embeddedBounds, origin = NodeOrigin.COMPOSE),
+        CaptureNode(
+          NodeId("c/2/e"),
+          NodeId("c/2"),
+          embeddedBounds,
+          origin = NodeOrigin.EMBEDDED_VIEW,
+        ),
+      )
+    val decorBgLegacy = DrawableAspect(NodeId("0"), decorBounds, "view 0", ImageFingerprint(STAR))
+    val decorBgMigrated =
+      DrawableAspect(NodeId("0"), decorBounds, "view 0", ImageFingerprint(HEART))
+    val embeddedBg =
+      DrawableAspect(NodeId("c/2/e"), embeddedBounds, "embedded", ImageFingerprint(STAR))
+    val interopHostDraw =
+      DrawableAspect(NodeId("c/2"), embeddedBounds, "compose c/2", ImageFingerprint(STAR))
+    val bg = drawable("c/1", cardBounds, BLUE_BODY, BLUE_PERIM)
+    val border = drawable("c/1", cardBounds, RED_BORDER_BODY, RED_PERIM)
+    val composite = drawable("c/1", cardBounds, BLUE_BODY, RED_PERIM)
+    val unified = drawable("c/1", cardBounds, BLUE_BODY, RED_PERIM)
+
+    // Indices 0..2 are View / AndroidView-host drawables; Compose OR-alternative members are at
+    // indices 3, 4.
+    val leg =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(decorBgLegacy, embeddedBg, interopHostDraw, bg, border),
+          nodes = nodes,
+          drawableAlternatives = listOf(DrawableAlternative(listOf(3, 4), composite)),
+        )
+      )
+    val mig = composeCapture(ScreenState(aspects = listOf(decorBgMigrated, unified), nodes = nodes))
+
+    val matched = Diff.diff(leg, mig)
+    assertThat(matched.developerVerdict).isEqualTo(MATCHED)
+    assertThat(matched.verdict).isEqualTo(MATCHED)
+    assertThat(matched.findings).hasSize(1)
+    assertThat(matched.unpairedDrawables).hasSize(4)
+
+    // Mutant dropping the Compose border still fails even with preceding View drawables.
+    val droppedBorder =
+      composeCapture(
+        ScreenState(
+          aspects = listOf(decorBgMigrated, drawable("c/1", cardBounds, BLUE_BODY, BLUE_PERIM)),
+          nodes = nodes,
+        )
+      )
+    assertThat(Diff.diff(leg, droppedBorder).developerVerdict).isEqualTo(UNMATCHED)
   }
 
   private fun drawable(

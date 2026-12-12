@@ -68,8 +68,9 @@ interface Aspect {
  * @property collectionItem whether the node describes itself as an item of a collection
  *   (`AccessibilityNodeInfo.getCollectionItemInfo` is not `null`).
  * @property origin which toolkit draws the node, as the capture found it by structure (see
- *   [NodeOrigin]), or `null` for a node built without one, as in tests. The diff never reads it
- *   (overview.md P4); reports and the migration gate do.
+ *   [NodeOrigin]), or `null` for a node built without one, as in tests. In migration mode the diff
+ *   never reads it (overview.md P4); reports, the migration gate, and Compose-to-Compose hybrid
+ *   scoping do.
  * @property layerRecomputed whether the visible part of the node, and so of its aspects, depends on
  *   a Compose graphics layer whose settings the capture recomputed by running the layer's block
  *   again, as it does only in a Compose-to-Compose comparison (docs/visibility_capture.md, "Unknown
