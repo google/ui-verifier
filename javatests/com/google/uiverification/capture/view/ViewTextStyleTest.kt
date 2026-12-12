@@ -29,7 +29,9 @@ import android.graphics.Typeface
 import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.util.TypedValue
@@ -249,13 +251,18 @@ class ViewTextStyleTest {
   }
 
   @Test
-  fun fakeBold_dropsTheWeight() {
-    val text = largeText().apply { paint.isFakeBoldText = true }
-    val bold = largeText().apply { setTypeface(null, Typeface.BOLD) }
+  fun fakeBold_reportsAtLeastBoldWeight() {
+    val fakeBold = largeText().apply { paint.isFakeBoldText = true }
+    val normal = largeText()
+    val extraBoldFakeBold =
+      largeText().apply {
+        typeface = Typeface.create(Typeface.DEFAULT, 800, false)
+        paint.isFakeBoldText = true
+      }
 
-    assertThat(styleShown(text).fontWeight).isNull()
-    // Emboldening the regular font does not draw the bold font.
-    assertThat(pixels(text)).isNotEqualTo(pixels(bold))
+    assertThat(styleShown(fakeBold).fontWeight).isEqualTo(700)
+    assertThat(styleShown(extraBoldFakeBold).fontWeight).isEqualTo(800)
+    assertThat(pixels(fakeBold)).isNotEqualTo(pixels(normal))
   }
 
   // Italic.
@@ -320,6 +327,28 @@ class ViewTextStyleTest {
   @Test
   fun boldSpan_givesStyleRuns() {
     val runs = spannedRuns(StyleSpan(Typeface.BOLD))
+
+    assertThat(runs.map { it.style.fontWeight }).containsExactly(700, 400).inOrder()
+  }
+
+  /**
+   * A span that requests bold via `paint.isFakeBoldText = true` (as Markwon's `HeadingSpan` and
+   * `StrongEmphasisSpan` do) reports weight 700 instead of dropping the weight to `null`.
+   */
+  @Test
+  fun fakeBoldSpan_givesBoldRunWeight() {
+    val span =
+      object : MetricAffectingSpan() {
+        override fun updateDrawState(tp: TextPaint) {
+          tp.isFakeBoldText = true
+        }
+
+        override fun updateMeasureState(tp: TextPaint) {
+          tp.isFakeBoldText = true
+        }
+      }
+
+    val runs = spannedRuns(span)
 
     assertThat(runs.map { it.style.fontWeight }).containsExactly(700, 400).inOrder()
   }

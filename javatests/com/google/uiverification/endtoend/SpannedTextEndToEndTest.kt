@@ -21,9 +21,12 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.text.Html
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.uiverification.aspect.TextAspect
+import com.google.uiverification.diff.Diff
 import com.google.uiverification.diff.TextDiff
 import com.google.uiverification.diff.Verdict
 import org.junit.Before
@@ -187,6 +191,85 @@ class SpannedTextEndToEndTest {
         migrated = { Compose(styledWorld(SpanStyle(fontWeight = FontWeight.Bold))) },
       )
     assertUnmatchedOn(result, TextDiff.RUN_ITALIC)
+  }
+
+  /**
+   * Reproduces Markwon's `HeadingSpan` (which sets `paint.isFakeBoldText = true` and scales
+   * `paint.textSize` by a multiplier, as seen in `AlertDialog`'s `@id/message`):
+   * - identical spanned View on both sides matches (no `UNVERIFIED` on `run font weight`),
+   * - equivalent Compose `SpanStyle(fontWeight = FontWeight.Bold, fontSize = 1.17.em)` matches,
+   * - dropping bold on the migrated side is `UNMATCHED` on `run font weight`.
+   */
+  @Test
+  fun fakeBoldHeadingSpan_matchesEquivalentAndCatchesDroppedBold() {
+    val headingSpan = {
+      object : MetricAffectingSpan() {
+        override fun updateDrawState(tp: TextPaint) {
+          tp.isFakeBoldText = true
+          tp.textSize *= 1.17f
+        }
+
+        override fun updateMeasureState(tp: TextPaint) {
+          tp.isFakeBoldText = true
+          tp.textSize *= 1.17f
+        }
+      }
+    }
+    val headingText = {
+      SpannableStringBuilder("Body\n\nHeading\n\nMore").apply {
+        setSpan(headingSpan(), 6, 13, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+    }
+    val composeHeading = { bold: Boolean ->
+      buildAnnotatedString {
+        append("Body\n\n")
+        withStyle(
+          SpanStyle(
+            fontSize = 1.17.em,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+          )
+        ) { append("Heading") }
+        append("\n\nMore")
+      }
+    }
+
+    val sameViewLegacy = e2e.showView { context -> view(context, headingText()) }
+    val sameViewMigrated = e2e.showView { context -> view(context, headingText()) }
+    val sameViewReport = Diff.diff(sameViewLegacy.capture, sameViewMigrated.capture)
+    val sameViewFinding =
+      sameViewReport.findings.single { f ->
+        f.checks.any { it.dimension == "text" && it.legacy == "Body\n\nHeading\n\nMore" }
+      }
+    assertWithMessage("$sameViewReport").that(sameViewFinding.verdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage("$sameViewReport")
+      .that(sameViewFinding.checks.single { it.dimension == TextDiff.RUN_FONT_WEIGHT }.verdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    val toCompose =
+      e2e.diff(
+        legacy = { context -> view(context, headingText()) },
+        migrated = { Compose(composeHeading(true)) },
+      )
+    val toComposeFinding =
+      toCompose.report.findings.single { f ->
+        f.checks.any { it.dimension == "text" && it.legacy == "Body\n\nHeading\n\nMore" }
+      }
+    assertWithMessage(toCompose.summary)
+      .that(toComposeFinding.checks.single { it.dimension == TextDiff.RUN_FONT_WEIGHT }.verdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    val droppedBold =
+      e2e.diff(
+        legacy = { context -> view(context, headingText()) },
+        migrated = { Compose(composeHeading(false)) },
+      )
+    val droppedBoldFinding =
+      droppedBold.report.findings.single { f ->
+        f.checks.any { it.dimension == "text" && it.legacy == "Body\n\nHeading\n\nMore" }
+      }
+    assertWithMessage(droppedBold.summary)
+      .that(droppedBoldFinding.checks.single { it.dimension == TextDiff.RUN_FONT_WEIGHT }.verdict)
+      .isEqualTo(Verdict.UNMATCHED)
   }
 
   private fun assertRunsMatched(result: EndToEnd.Result) {
