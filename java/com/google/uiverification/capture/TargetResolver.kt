@@ -54,6 +54,8 @@ import com.google.uiverification.capture.view.material.MaterialAdapters
  * @property windowOffsetY the vertical screen offset in pixels of [windowRoot].
  * @property link the characters of [UiTarget.link] inside the matched text, or `null` when the
  *   target has no link.
+ * @property isEditable whether the matched element is an editable text field (by field contract or
+ *   [AffordanceAspect.Action.EDIT]).
  */
 class ResolvedTarget
 internal constructor(
@@ -67,6 +69,7 @@ internal constructor(
   val windowOffsetX: Int = 0,
   val windowOffsetY: Int = 0,
   val link: LinkRange? = null,
+  val isEditable: Boolean = false,
 ) {
   /** The id of the resolved [captureNode]. */
   val nodeId: NodeId
@@ -320,6 +323,7 @@ object TargetResolver {
       windowOffsetX = chosen.window.offsetX,
       windowOffsetY = chosen.window.offsetY,
       link = linkRange,
+      isEditable = chosen.isEditable,
     )
   }
 

@@ -38,6 +38,12 @@ import com.google.uiverification.aspect.Comparison
  *   only when [comparison] is [Comparison.COMPOSE_TO_COMPOSE], where both sides run on the same
  *   virtual clock: screens with an app-driven infinite loop (such as `LaunchedEffect { while (true)
  *   { animatable.animateTo(...) } }`) otherwise never settle and make every step `UNVERIFIED`.
+ * @property imeVisibility whether each resolved `Click` or `SetText` step on an editable field
+ *   records [com.google.uiverification.aspect.StepCapture.imeVisible] from
+ *   `WindowInsets.Type.ime()` (API 30+). `null` (default) records automatically on real devices and
+ *   emulators (`Build.FINGERPRINT != "robolectric"`) while omitting it under Robolectric, where no
+ *   real IME service runs and `rootWindowInsets` always reports `false`. Set to `true` in
+ *   Robolectric tests that attach simulated `WindowInsets`.
  */
 data class CaptureExtras(
   val accessibility: Boolean = false,
@@ -46,6 +52,7 @@ data class CaptureExtras(
   val frames: FrameSampling? = null,
   val comparison: Comparison? = null,
   val settleDurationMs: Long? = null,
+  val imeVisibility: Boolean? = null,
 ) {
   init {
     if (settleDurationMs != null) {

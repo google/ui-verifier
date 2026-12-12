@@ -372,6 +372,12 @@ object TraceDiff {
   const val APP_EXCEPTION = "app exception"
 
   /**
+   * Step check for whether the soft keyboard (`WindowInsets.Type.ime()`) remained visible after an
+   * action on an editable field settled.
+   */
+  const val IME_VISIBLE = "ime visible"
+
+  /**
    * The checks with which held screens decide ([DiffConfig.held] strict): a held screen on one side
    * only is unverified; otherwise each of behavior and component whose held findings do not match.
    */
@@ -900,6 +906,7 @@ object TraceDiff {
     checks.addAll(
       compareFacts(legacyStep.stateProbes, migratedStep.stateProbes, varying, index, probe = true)
     )
+    compareImeVisible(legacyStep, migratedStep)?.let { checks.add(it) }
 
     val lHeld = legacyStep.held
     val mHeld = migratedStep.held
@@ -1006,6 +1013,19 @@ object TraceDiff {
       if (c.verdict == Verdict.MATCHED) kinds.add(kind)
     }
     return if (kinds.isEmpty()) null else kinds.joinToString(" and ")
+  }
+
+  /**
+   * Compares [StepCapture.imeVisible] when both sides observed it: [Verdict.MATCHED] when equal,
+   * and [Verdict.UNMATCHED] in [Category.BEHAVIOR] when they differ (for example legacy kept the
+   * soft keyboard open while migrated dismissed it). Returns `null` when either side did not
+   * observe IME visibility.
+   */
+  private fun compareImeVisible(legacy: StepCapture, migrated: StepCapture): Check? {
+    val l = legacy.imeVisible ?: return null
+    val m = migrated.imeVisible ?: return null
+    val verdict = if (l == m) Verdict.MATCHED else Verdict.UNMATCHED
+    return Check(IME_VISIBLE, verdict, l.toString(), m.toString(), Category.BEHAVIOR)
   }
 
   /**

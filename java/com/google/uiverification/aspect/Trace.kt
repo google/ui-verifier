@@ -448,6 +448,9 @@ data class TouchDelivery(val windowIndex: Int, val inside: Boolean, val x: Float
  *   (docs/regression_motion.md). Report-only.
  * @property gestureFrames the screens sampled while the finger of a swipe or drag moved, in clock
  *   order since `ACTION_DOWN`, or empty for other actions or when frames were not sampled.
+ * @property imeVisible whether the soft keyboard (`WindowInsets.Type.ime()`) remained visible after
+ *   a [UiAction.Click] or [UiAction.SetText] on an editable field settled on API 30+, or `null` for
+ *   other actions, when no `rootWindowInsets` is attached, or below API 30.
  */
 data class StepCapture(
   val action: UiAction,
@@ -467,6 +470,7 @@ data class StepCapture(
   val screenshot: String? = null,
   val frames: List<FrameCapture> = emptyList(),
   val gestureFrames: List<FrameCapture> = emptyList(),
+  val imeVisible: Boolean? = null,
 ) {
   /** Whether [resolution] is [TargetResolution.RESOLVED]. */
   val targetResolved: Boolean
