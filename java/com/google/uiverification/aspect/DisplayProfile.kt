@@ -39,6 +39,8 @@ package com.google.uiverification.aspect
  * @property layoutDirection the layout direction (`Configuration.getLayoutDirection()`), part of
  *   [qualifiers].
  * @property night whether night mode is on (`Configuration.uiMode`), part of [qualifiers].
+ * @property screenOnly whether this profile captures only the opening screen without running
+ *   interaction traces or auto-exploration (Tier 2 in [TWO_TIER]). Defaults to `false`.
  */
 data class DisplayProfile(
   val name: String,
@@ -48,6 +50,7 @@ data class DisplayProfile(
   val fontScale: Float = 1f,
   val layoutDirection: CaptureConditions.LayoutDirection = CaptureConditions.LayoutDirection.LTR,
   val night: Boolean = false,
+  val screenOnly: Boolean = false,
 ) {
   init {
     require(NAME.matches(name)) { "A profile name must be lower case letters, digits, or _: $name" }
@@ -82,6 +85,12 @@ data class DisplayProfile(
    */
   val description: String
     get() = if (fontScale == 1f) qualifiers else "$qualifiers at font scale $fontScale"
+
+  /**
+   * This profile's display identity without execution-tier flags ([screenOnly]), used to pair
+   * captures of the same display across sides or shards even when one ran screen-only.
+   */
+  internal fun displayKey(): DisplayProfile = if (screenOnly) copy(screenOnly = false) else this
 
   /**
    * Whether [capture] was taken under this profile: the same screen size, density, font scale,
@@ -146,5 +155,19 @@ data class DisplayProfile(
     /** The standard profiles plus dark mode, in report order. */
     val STANDARD_WITH_DARK: List<DisplayProfile> =
       listOf(PHONE_COMPACT, PHONE_COMPACT_DARK, PHONE_TALL, TABLET)
+
+    /**
+     * Orthogonal two-tier profiles, in report order: [PHONE_COMPACT] runs full multi-step traces
+     * and auto-exploration (Tier 1), while [PHONE_COMPACT_DARK], [PHONE_TALL], and [TABLET] capture
+     * only the opening screen ([screenOnly] = `true`, Tier 2) to verify dark mode and layout reflow
+     * without multiplying trace execution time.
+     */
+    val TWO_TIER: List<DisplayProfile> =
+      listOf(
+        PHONE_COMPACT,
+        PHONE_COMPACT_DARK.copy(screenOnly = true),
+        PHONE_TALL.copy(screenOnly = true),
+        TABLET.copy(screenOnly = true),
+      )
   }
 }

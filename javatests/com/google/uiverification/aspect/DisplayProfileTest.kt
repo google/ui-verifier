@@ -36,9 +36,30 @@ class DisplayProfileTest {
     assertThat(DisplayProfile.STANDARD.map { it.name })
       .containsExactly("phone_compact", "phone_tall", "tablet")
       .inOrder()
+    assertThat(DisplayProfile.STANDARD.map { it.screenOnly })
+      .containsExactly(false, false, false)
+      .inOrder()
     assertThat(DisplayProfile.STANDARD_WITH_DARK.map { it.name })
       .containsExactly("phone_compact", "phone_compact_dark", "phone_tall", "tablet")
       .inOrder()
+    assertThat(DisplayProfile.STANDARD_WITH_DARK.map { it.screenOnly })
+      .containsExactly(false, false, false, false)
+      .inOrder()
+    assertThat(DisplayProfile.TWO_TIER.map { it.name })
+      .containsExactly("phone_compact", "phone_compact_dark", "phone_tall", "tablet")
+      .inOrder()
+    assertThat(DisplayProfile.TWO_TIER.map { it.screenOnly })
+      .containsExactly(false, true, true, true)
+      .inOrder()
+  }
+
+  @Test
+  fun screenOnly_doesNotAffectMatches() {
+    val darkScreenOnly = DisplayProfile.PHONE_COMPACT_DARK.copy(screenOnly = true)
+
+    assertThat(darkScreenOnly.screenOnly).isTrue()
+    assertThat(darkScreenOnly.matches(capture(2f, 360, 640, night = true))).isTrue()
+    assertThat(darkScreenOnly.matches(capture(2f, 360, 640, night = false))).isFalse()
   }
 
   @Test

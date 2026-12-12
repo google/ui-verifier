@@ -155,6 +155,30 @@ class TraceJsonTest {
   }
 
   @Test
+  fun imeVisibleRoundTripsAndIsLeftOutWhenNull() {
+    val open =
+      StepCapture(
+        action = UiAction.Click(UiTarget(editable = true)),
+        resolution = TargetResolution.RESOLVED,
+        settled = capture,
+        imeVisible = true,
+      )
+    val closed = open.copy(imeVisible = false)
+    val absent = open.copy(imeVisible = null)
+
+    assertThat(
+        TraceJson.read(TraceJson.write(TraceCapture("t", capture, steps = listOf(open, closed))))
+          .steps
+          .map { it.imeVisible }
+      )
+      .containsExactly(true, false)
+      .inOrder()
+    val withoutIme = TraceJson.write(TraceCapture("t", capture, steps = listOf(absent)))
+    assertThat(withoutIme).doesNotContain("imeVisible")
+    assertThat(TraceJson.read(withoutIme).steps.single().imeVisible).isNull()
+  }
+
+  @Test
   fun openingExceptionRoundTripsAndIsLeftOutWhenTheScreenOpened() {
     val notRun = StepCapture(action = UiAction.PressBack, resolution = TargetResolution.NOT_RUN)
     val crashed =

@@ -55,6 +55,21 @@ class CaptureFilesTest {
     assertThat(read.getValue(PROFILE)).isEqualTo(compact)
     assertThat(read.getValue(tall)).isEqualTo(other)
     assertThat(File(dir, "compact/screen.json").isFile).isTrue()
+    assertThat(File(dir, "compact/profile.json").readText()).doesNotContain("screenOnly")
+  }
+
+  @Test
+  fun screenOnlyProfileRoundTrips() {
+    val darkScreenOnly = DisplayProfile.PHONE_COMPACT_DARK.copy(screenOnly = true)
+    val captured = ProfileCaptures(screen())
+
+    CaptureFiles.write(dir, darkScreenOnly, captured)
+    val read = CaptureFiles.read(dir)
+
+    assertThat(read.keys).containsExactly(darkScreenOnly)
+    assertThat(read.keys.single().screenOnly).isTrue()
+    assertThat(File(dir, "phone_compact_dark/profile.json").readText())
+      .contains("\"screenOnly\":true")
   }
 
   @Test

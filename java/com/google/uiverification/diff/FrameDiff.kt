@@ -192,11 +192,17 @@ object FrameDiff {
     migrated: Map<DisplayProfile, ProfileCaptures>,
     config: DiffConfig = DiffConfig(),
   ): Map<DisplayProfile, List<StepFrames>> {
+    val migratedByKey = LinkedHashMap<DisplayProfile, Pair<DisplayProfile, ProfileCaptures>>()
+    for ((profile, captures) in migrated) {
+      migratedByKey[profile.displayKey()] = Pair(profile, captures)
+    }
     val result = LinkedHashMap<DisplayProfile, List<StepFrames>>()
     for ((profile, l) in legacy) {
-      val m = migrated[profile] ?: continue
+      val key = profile.displayKey()
+      val (migratedProfile, m) = migratedByKey[key] ?: continue
+      val canonical = if (profile.screenOnly == migratedProfile.screenOnly) profile else key
       val steps = diff(l.traces, m.traces, config)
-      if (steps.isNotEmpty()) result[profile] = steps
+      if (steps.isNotEmpty()) result[canonical] = steps
     }
     return result
   }

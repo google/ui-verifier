@@ -904,6 +904,38 @@ class TraceDiffTest {
     assertThat(unscopedSettled.developerVerdict).isEqualTo(Verdict.UNVERIFIED)
   }
 
+  @Test
+  fun imeVisible_matchesWhenEqual_isUnmatchedBehaviorWhenDismissed_andOmittedWhenNull() {
+    val tapField = UiAction.Click(UiTarget(editable = true))
+    val open = trace(listOf(step(action = tapField, settled = afterOne, imeVisible = true)))
+    val closed = trace(listOf(step(action = tapField, settled = afterOne, imeVisible = false)))
+    val unobserved = trace(listOf(step(action = tapField, settled = afterOne, imeVisible = null)))
+
+    val matched = TraceDiff.diff(open, open)
+    assertThat(matched.verdict).isEqualTo(Verdict.MATCHED)
+    val matchedIme = matched.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+    assertThat(matchedIme.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(matchedIme.category).isEqualTo(Category.BEHAVIOR)
+    assertThat(matchedIme.legacy).isEqualTo("true")
+    assertThat(matchedIme.migrated).isEqualTo("true")
+
+    val dismissed = TraceDiff.diff(open, closed)
+    assertThat(dismissed.verdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(dismissed.verdict(Category.BEHAVIOR)).isEqualTo(Verdict.UNMATCHED)
+    assertThat(dismissed.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    val dismissedIme =
+      dismissed.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+    assertThat(dismissedIme.verdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(dismissedIme.category).isEqualTo(Category.BEHAVIOR)
+    assertThat(dismissedIme.legacy).isEqualTo("true")
+    assertThat(dismissedIme.migrated).isEqualTo("false")
+
+    val none = TraceDiff.diff(unobserved, unobserved)
+    assertThat(none.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(none.steps.single().checks.map { it.dimension })
+      .doesNotContain(TraceDiff.IME_VISIBLE)
+  }
+
   private fun withState(state: ScreenState): CaptureResult =
     CaptureResult(
       density = 2f,
@@ -923,6 +955,7 @@ class TraceDiffTest {
     linkIsLink: Boolean? = null,
     exception: String? = null,
     unverifiedReason: String? = null,
+    imeVisible: Boolean? = null,
   ): StepCapture =
     StepCapture(
       action = action,
@@ -942,6 +975,7 @@ class TraceDiffTest {
       sideEffects = sideEffects,
       stateProbes = probes,
       unverifiedReason = unverifiedReason,
+      imeVisible = imeVisible,
     )
 
   private fun trace(

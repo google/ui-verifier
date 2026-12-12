@@ -81,6 +81,45 @@ The implicit dependencies are larger than the imports:
 *   Image fingerprints differ between backends; they are compared only within
     one backend.
 
+## Post-settle IME focus-retention smoke check
+
+On a real device or emulator, tapping a Compose text field
+(`OutlinedTextField` / `BasicTextField`) inside a `ViewPager2` or
+`BottomSheetDialogFragment` can trigger an `InputMethodManager` /
+`adjustResize` relayout cycle that immediately clears focus and dismisses the
+soft keyboard ([limitation.md](limitation.md#soft-keyboard-ime-and-focus-handoff-inside-viewpager2-and-bottomsheet)).
+Robolectric does not run a real IME service and therefore cannot reproduce the
+dismissal cycle on its own.
+
+The oracle defines a backend-neutral contract for this probe that works
+identically on a device backend and under Robolectric when simulated
+`WindowInsets` are attached:
+
+1.  **Trigger:** any resolved `UiAction.Click` or `UiAction.SetText` whose
+    resolved target is an editable field (`ActionExecutionResult.targetEditable`).
+2.  **Post-settle wait (device backend):** after the action completes and the
+    screen settles, wait 300–500 ms of real time so any `adjustResize` relayout
+    and focus handoff between `ViewPager2` / `BottomSheetDialogFragment` and
+    `AndroidComposeView` finishes before sampling.
+3.  **Observed signals:**
+    *   **Focus retention (`isFocused`):** captured automatically on the settled
+        screen as `AffordanceAspect.focused` and compared by
+        `AffordanceDiff.FOCUSED` (editable fields are paired with each other
+        first in `AffordanceDiff.pairActionable`).
+    *   **IME visibility (`StepCapture.imeVisible`):** read on API 30+ via
+        `rootWindowInsets.isVisible(WindowInsets.Type.ime())` on the top
+        focusable window (falling back to the root view). Enabled automatically
+        on real devices and emulators (`Build.FINGERPRINT != "robolectric"`)
+        and omitted (`null`) by default under Robolectric (where no real IME
+        service runs and synthetic `rootWindowInsets` always report `false`),
+        keeping existing Robolectric captures byte-identical; Robolectric tests
+        that attach simulated `WindowInsets` opt in with
+        `CaptureExtras(imeVisibility = true)`.
+4.  **Verdict (`TraceDiff.IME_VISIBLE`):** when both legacy and migrated steps
+    record a non-null `imeVisible` and they differ (for example `true -> false`
+    when legacy keeps the keyboard open and migrated dismisses it), `TraceDiff`
+    emits a deciding `Category.BEHAVIOR` `UNMATCHED` check (`ime visible`).
+
 ## TODO entries
 
 Tracked in [TODO.md](TODO.md), "When the oracle is used beyond migrations".

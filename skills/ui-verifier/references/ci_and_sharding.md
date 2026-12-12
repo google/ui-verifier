@@ -244,13 +244,17 @@ The default is `DisplayProfile.STANDARD`:
 - `phone_tall`: 360×960 dp, xhdpi;
 - `tablet`: 800×1280 dp, mdpi.
 
-Define your own:
+For orthogonal two-tier execution (avoiding `N × full traces` when adding dark mode and multiple
+sizes), use `DisplayProfile.TWO_TIER`:
+- `phone_compact` (`screenOnly = false`): Tier 1 — full multi-step traces and auto-exploration;
+- `phone_compact_dark`, `phone_tall`, `tablet` (`screenOnly = true`): Tier 2 — opening screen only.
+
+Define your own (set `screenOnly = true` on orthogonal visual/theme profiles):
 ```kotlin
-override fun profiles() = DisplayProfile.STANDARD + listOf(
-    DisplayProfile("phone_dark", 360, 640, "xhdpi", night = true),
+override fun profiles() = DisplayProfile.TWO_TIER + listOf(
     DisplayProfile("phone_rtl_large_font", 360, 640, "xhdpi", fontScale = 1.3f,
-        layoutDirection = CaptureConditions.LayoutDirection.RTL),
-    DisplayProfile("phone_landscape", 640, 360, "xxhdpi"),
+        layoutDirection = CaptureConditions.LayoutDirection.RTL, screenOnly = true),
+    DisplayProfile("phone_landscape", 640, 360, "xxhdpi", screenOnly = true),
 )
 ```
 - Names match `[a-z0-9_]+`. Densities: `mdpi`, `hdpi`, `xhdpi`, `xxhdpi`, `xxxhdpi`.
