@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -581,6 +582,98 @@ class ComposeTraversalLayerPixelTest {
 
     val aspect = aspects.single() as UnverifiedAspect
     assertThat(aspect.reason).isEqualTo(ComposeTraversal.UNKNOWN_LAYER)
+  }
+
+  /**
+   * Reproduces the Thunderbird SettingsScreen drag-to-reorder pattern: a `LazyColumn` item whose
+   * own `Modifier.graphicsLayer { translationY; scaleX; scaleY; shadowElevation }` shifts a child
+   * past the item's un-translated `LazyColumn` slot.
+   *
+   * Hardware rendering draws the shifted child unclipped (because `LazyColumn`'s `placeWithLayer`
+   * uses `DefaultLayerBlock`, which does not draw offscreen). However, `LazyColumn`'s
+   * `placeWithLayer` places an unreadable layer on the item's `outerCoordinator`, so the child
+   * stays `UNKNOWN_LAYER` even when `recomputeLayerBlocks = true` (proving the root cause is
+   * `LazyColumn`'s `placeWithLayer`, not `Modifier.graphicsLayer { ... }`).
+   */
+  @Test
+  fun lazyColumnDraggedItemTranslatedOutsideSlotIsUnverified() {
+    val scene = render {
+      LazyColumn(Modifier.size(100.dp)) {
+        item {
+          Box(
+            Modifier.size(width = 100.dp, height = 50.dp).graphicsLayer {
+              translationY = 30f
+              scaleX = 1.02f
+              scaleY = 1.02f
+              shadowElevation = 8f
+            }
+          ) {
+            // 25x25 dp (50x50 px) child at y = 25..50 dp (50..100 px) before translation; after
+            // translationY = +30 px, its bottom extends to ~131 px, past the 100 px LazyColumn
+            // item slot.
+            Box(Modifier.offset(x = 10.dp, y = 25.dp).size(25.dp).background(Color.Red))
+          }
+        }
+      }
+    }
+
+    // Hardware rendering draws the translated child past the 100 px LazyColumn slot edge.
+    assertThat(scene.isRed(45, 115)).isTrue()
+    // Both migration (recomputeLayerBlocks = false) and Compose-to-Compose
+    // (recomputeLayerBlocks = true) report UNKNOWN_LAYER due to LazyColumn's placeWithLayer.
+    assertThat(scene.childVisibilityUnverified()).isEqualTo(ComposeTraversal.UNKNOWN_LAYER)
+    assertThat(scene.recomputedChild().visibilityUnverified)
+      .isEqualTo(ComposeTraversal.UNKNOWN_LAYER)
+  }
+
+  /**
+   * Outside `LazyColumn`, a child inside `Modifier.graphicsLayer { translationY; scaleX; scaleY;
+   * shadowElevation }` lies completely within the layer's transformed bounds and is never marked
+   * `UNKNOWN_LAYER`, even in View-to-Compose migrations (`recomputeLayerBlocks = false`).
+   */
+  @Test
+  fun lambdaTranslationScaleShadowDoesNotAffectChildInsideIt() {
+    val scene = render {
+      Box(Modifier.size(100.dp)) {
+        Box(
+          Modifier.size(width = 100.dp, height = 50.dp).graphicsLayer {
+            translationY = 30f
+            scaleX = 1.02f
+            scaleY = 1.02f
+            shadowElevation = 8f
+          }
+        ) {
+          Box(Modifier.offset(x = 10.dp, y = 25.dp).size(25.dp).background(Color.Red))
+        }
+      }
+    }
+
+    assertThat(scene.isRed(45, 115)).isTrue()
+    assertThat(scene.childVisibilityUnverified()).isNull()
+  }
+
+  /**
+   * A block-form `Modifier.graphicsLayer { translationY; scaleX; scaleY; shadowElevation }` does
+   * not draw through an offscreen buffer; when blocks are recomputed (Compose-to-Compose), an
+   * overflowing child is verified cleanly with `visibilityUnverified == null`.
+   */
+  @Test
+  fun lambdaTranslationScaleShadowOverflowingChildIsKnownWhenRecomputed() {
+    val scene =
+      overflowingChild(
+        parentModifier =
+          Modifier.graphicsLayer {
+            translationY = 10f
+            scaleX = 1.02f
+            scaleY = 1.02f
+            shadowElevation = 8f
+          }
+      )
+
+    assertThat(scene.isRed(105, 35)).isTrue()
+    val child = scene.recomputedChild()
+    assertThat(child.visibilityUnverified).isNull()
+    assertThat(child.layerRecomputed).isFalse()
   }
 
   /** Places its single child at the origin with a layer configured by [layerBlock]. */

@@ -596,7 +596,7 @@ point N of the two things listed above that Compose does not promise:
 | `LazyColumn { item { ... } }`                                                   | unknown        | unverified               |
 | `drawWithContent { drawLayer(layer) }` with `rememberGraphicsLayer()`           | not seen       | not modeled              |
 
-Each row except the last two is a case in `ComposeTraversalLayerPixelTest`. The
+Each row except the last is a case in `ComposeTraversalLayerPixelTest`. The
 last row is listed in
 [Limitations](limitation.md#compose-layers-whose-settings-cannot-be-read).
 
