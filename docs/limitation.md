@@ -420,9 +420,12 @@ safe, so the dimension is dropped for the affected nodes ([overview.md R2],
 (the `...ButIsUnverified` cases of the block form,
 `layerPlacedByParentLayoutIsUnverified`,
 `layerFromCustomLayoutModifierIsUnverified`,
+`lazyColumnDraggedItemTranslatedOutsideSlotIsUnverified`,
 `unknownLayerDoesNotAffectChildInsideIt`, `textCutByUnknownLayerIsUnverified`).
 Only content that extends outside such a layer is affected; for a lazy list
-item, that is content drawn outside the item's bounds. The limitation can be
+item, that is content drawn outside the item's bounds (for example, a
+drag-to-reorder row translated past its `LazyColumn` slot via
+`Modifier.graphicsLayer { translationY = ... }`). The limitation can be
 removed if Compose exposes a layer's compositing settings, or the layer block
 a layout placed a child with.
 
