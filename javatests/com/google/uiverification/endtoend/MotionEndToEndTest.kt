@@ -431,6 +431,287 @@ class MotionEndToEndTest {
   }
 
   @Test
+  fun snackbarWithInfiniteAnimation_matchesWhenStep0SettlesFasterAndCatchesMutants() {
+    val actions = listOf(SHOW, UiAction.Click(UiTarget(text = "Undo")))
+    val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, frames = FrameSampling())
+
+    // R1 Experiment 1 (Matched pair): Step 0 opens a 4 s Material 3 Snackbar with "Undo" while a
+    // rememberInfiniteTransition runs and a finite slide settles after the 960 ms frame-sampling
+    // window on base (1500 ms) vs before it on fixed (160 ms), so Step 1 genuinely starts later on
+    // base while still under the 4 s Snackbar timeout. Step 1 clicks "Undo" -> "Undo" must stay
+    // visible and clickable (MATCHED), and the infinite animation ("PULSE") must have zero drift.
+    val base =
+      harness.run("snackInf", actions, extras = extras) {
+        snackbarWithInfiniteAnimation(it, slideMs = 1500)
+      }
+    val fast =
+      harness.run("snackInf", actions, extras = extras) {
+        snackbarWithInfiniteAnimation(it, slideMs = 160)
+      }
+    assertThat(base.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(fast.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(base.steps[1].startMs).isGreaterThan(fast.steps[1].startMs)
+    val matched = TraceDiff.diff(base, fast)
+    assertWithMessage(ReportText.summary(matched))
+      .that(matched.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+    val step0Frames = FrameDiff.diff(listOf(base), listOf(fast)).single { it.step == 0 }
+    val pulseTrajectory = FrameDiff.trajectories(step0Frames).single { it.element == "'PULSE'" }
+    assertThat(pulseTrajectory.changed).isFalse()
+
+    // R1 Experiment 2a (Mutant dropping "Undo"): UNMATCHED and Step 1 is UNRESOLVED.
+    val noUndo =
+      harness.run("snackInf", actions, extras = extras) {
+        snackbarWithInfiniteAnimation(it, slideMs = 1500, withUndo = false)
+      }
+    assertThat(noUndo.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.UNRESOLVED)
+    assertThat(TraceDiff.diff(base, noUndo).developerVerdict).isEqualTo(Verdict.UNMATCHED)
+
+    // R1 Experiment 2b (Mutant changing infinite animation period): FrameDiff catches 'PULSE'
+    // drift.
+    val slowerPulse =
+      harness.run("snackInf", actions, extras = extras) {
+        snackbarWithInfiniteAnimation(it, slideMs = 1500, pulseDurationMs = DURATION_MS * 2)
+      }
+    val mutantStep0 = FrameDiff.diff(listOf(base), listOf(slowerPulse)).single { it.step == 0 }
+    val mutantPulse = FrameDiff.trajectories(mutantStep0).single { it.element == "'PULSE'" }
+    assertThat(mutantPulse.changed).isTrue()
+  }
+
+  @Test
+  fun snackbarWithCircularProgressIndicator_andContinuousLoop_survivesFasterStep0() {
+    val actions = listOf(SHOW, UiAction.Click(UiTarget(text = "Undo")))
+    val defaultExtras =
+      CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, frames = FrameSampling())
+
+    // CircularProgressIndicator (uses rememberInfiniteTransition internally) + 4 s Snackbar.
+    val cpiBase =
+      harness.run("snackCpi", actions, extras = defaultExtras) {
+        snackbarWithSpinner(it, slideMs = 1500)
+      }
+    val cpiFast =
+      harness.run("snackCpi", actions, extras = defaultExtras) {
+        snackbarWithSpinner(it, slideMs = 160)
+      }
+    assertThat(cpiBase.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(cpiFast.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(cpiBase.steps[1].startMs).isGreaterThan(cpiFast.steps[1].startMs)
+    assertThat(TraceDiff.diff(cpiBase, cpiFast).developerVerdict).isEqualTo(Verdict.MATCHED)
+
+    // Continuous LaunchedEffect loop under settleDurationMs + 4 s Snackbar.
+    val loopExtras =
+      CaptureExtras(
+        comparison = Comparison.COMPOSE_TO_COMPOSE,
+        frames = FrameSampling(),
+        settleDurationMs = 400L,
+      )
+    val loopBase =
+      harness.run("snackLoop", actions, extras = loopExtras) {
+        snackbarWithContinuousLoop(it, slideMs = 320)
+      }
+    val loopFast =
+      harness.run("snackLoop", actions, extras = loopExtras) {
+        snackbarWithContinuousLoop(it, slideMs = 160)
+      }
+    assertThat(loopBase.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(loopFast.steps[1].resolution)
+      .isEqualTo(com.google.uiverification.aspect.TargetResolution.RESOLVED)
+    assertThat(loopBase.steps[1].startMs).isEqualTo(loopFast.steps[1].startMs)
+    assertThat(TraceDiff.diff(loopBase, loopFast).developerVerdict).isEqualTo(Verdict.MATCHED)
+  }
+
+  @Test
+  fun settleDurationMsWithStepPeriodMs_keepsInfiniteAnimationAliveAcrossSteps() {
+    val actions = listOf(SHOW, SHOW)
+    val extras =
+      CaptureExtras(
+        comparison = Comparison.COMPOSE_TO_COMPOSE,
+        frames = FrameSampling(intervalMs = 48, max = 8, stepPeriodMs = 2_000L),
+        settleDurationMs = 160L,
+      )
+    val trace = harness.run("alive", actions, extras = extras) { pulsing(it, startShown = true) }
+
+    assertThat(trace.steps[0].unverifiedReason).isNull()
+    assertThat(trace.steps[1].unverifiedReason).isNull()
+    assertThat(trace.steps[1].startMs).isEqualTo(2_000L)
+    val step1Lefts = trace.steps[1].frames.mapNotNull { textLeft(it, "PULSE") }
+    assertThat(step1Lefts.distinct().size).isGreaterThan(1)
+  }
+
+  @Test
+  fun stepAlignmentGap_advancesUniformlyAndCoversFullSettleBound() {
+    val period = FrameSampling.DEFAULT_STEP_PERIOD_MS
+    // Uniform progression across every slot boundary (no 0 ms vs 16 ms split on steps k >= 1).
+    assertThat(TraceRunner.stepAlignmentGap(0L, period)).isEqualTo(period)
+    assertThat(TraceRunner.stepAlignmentGap(16L, period)).isEqualTo(period - 16L)
+    assertThat(TraceRunner.stepAlignmentGap(period, period)).isEqualTo(period)
+    assertThat(TraceRunner.stepAlignmentGap(period + 16L, period)).isEqualTo(period - 16L)
+    // Steps settling at 9.9 s vs 10.1 s (near the 9.6 s settle bound + sampling + touch) land in
+    // the same DEFAULT_STEP_PERIOD_MS slot instead of splitting across a 10 s boundary.
+    val slot9900 = 9_900L + TraceRunner.stepAlignmentGap(9_900L, period)
+    val slot10100 = 10_100L + TraceRunner.stepAlignmentGap(10_100L, period)
+    assertThat(slot9900).isEqualTo(period)
+    assertThat(slot10100).isEqualTo(period)
+    assertThrows(IllegalArgumentException::class.java) { TraceRunner.stepAlignmentGap(0L, 0L) }
+    assertThrows(IllegalArgumentException::class.java) { TraceRunner.stepAlignmentGap(0L, -100L) }
+  }
+
+  private fun snackbarWithInfiniteAnimation(
+    activity: ComponentActivity,
+    slideMs: Int,
+    pulseDurationMs: Int = DURATION_MS,
+    withUndo: Boolean = true,
+  ): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val snackbarHostState = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        var shown by remember { mutableStateOf(false) }
+        var undone by remember { mutableStateOf(false) }
+        Column {
+          Text(
+            SHOW_TEXT,
+            Modifier.clickable {
+              shown = true
+              scope.launch {
+                val result =
+                  snackbarHostState.showSnackbar(
+                    message = "Deleted",
+                    actionLabel = if (withUndo) "Undo" else null,
+                    duration = SnackbarDuration.Short,
+                  )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                  undone = true
+                }
+              }
+            },
+          )
+          AnimatedVisibility(
+            visible = shown,
+            enter =
+              slideInHorizontally(tween(slideMs, easing = LinearEasing)) {
+                (it * SLIDE_FRACTION).roundToInt()
+              },
+          ) {
+            Text("SLIDER")
+          }
+          if (shown) {
+            val transition = rememberInfiniteTransition(label = "pulse")
+            val x by
+              transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 100f,
+                animationSpec =
+                  infiniteRepeatable(
+                    tween(pulseDurationMs, easing = LinearEasing),
+                    RepeatMode.Reverse,
+                  ),
+                label = "x",
+              )
+            Text("PULSE", Modifier.offset { IntOffset(x.roundToInt(), 0) })
+          }
+          if (undone) Text("Restored")
+          SnackbarHost(hostState = snackbarHostState)
+        }
+      }
+    )
+
+  private fun snackbarWithSpinner(activity: ComponentActivity, slideMs: Int): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val snackbarHostState = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        var shown by remember { mutableStateOf(false) }
+        var undone by remember { mutableStateOf(false) }
+        Column {
+          Text(
+            SHOW_TEXT,
+            Modifier.clickable {
+              shown = true
+              scope.launch {
+                val result =
+                  snackbarHostState.showSnackbar(
+                    message = "Deleted",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short,
+                  )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                  undone = true
+                }
+              }
+            },
+          )
+          AnimatedVisibility(
+            visible = shown,
+            enter =
+              slideInHorizontally(tween(slideMs, easing = LinearEasing)) {
+                (it * SLIDE_FRACTION).roundToInt()
+              },
+          ) {
+            Text("SLIDER")
+          }
+          if (shown) CircularProgressIndicator()
+          if (undone) Text("Restored")
+          SnackbarHost(hostState = snackbarHostState)
+        }
+      }
+    )
+
+  private fun snackbarWithContinuousLoop(activity: ComponentActivity, slideMs: Int): TraceScenario =
+    TraceScenario(
+      harness.mountCompose(activity) {
+        val snackbarHostState = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        val offset = remember { Animatable(0f) }
+        var shown by remember { mutableStateOf(false) }
+        var undone by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+          while (true) {
+            offset.animateTo(100f, tween(320, easing = LinearEasing))
+            offset.animateTo(0f, tween(320, easing = LinearEasing))
+          }
+        }
+        Column {
+          Text(
+            SHOW_TEXT,
+            Modifier.clickable {
+              shown = true
+              scope.launch {
+                val result =
+                  snackbarHostState.showSnackbar(
+                    message = "Deleted",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short,
+                  )
+                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                  undone = true
+                }
+              }
+            },
+          )
+          AnimatedVisibility(
+            visible = shown,
+            enter =
+              slideInHorizontally(tween(slideMs, easing = LinearEasing)) {
+                (it * SLIDE_FRACTION).roundToInt()
+              },
+          ) {
+            Text("SLIDER")
+          }
+          Text("LOOP", Modifier.offset { IntOffset(offset.value.roundToInt(), 0) })
+          if (undone) Text("Restored")
+          SnackbarHost(hostState = snackbarHostState)
+        }
+      }
+    )
+
+  @Test
   fun settleDurationMs_handlesLayoutMutatingLoopAndTextField() {
     val extras = CaptureExtras(comparison = Comparison.COMPOSE_TO_COMPOSE, settleDurationMs = 160L)
     val base =

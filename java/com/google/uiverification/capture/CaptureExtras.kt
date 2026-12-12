@@ -80,9 +80,13 @@ data class CaptureExtras(
  * @property stepPeriodMs aligns each step after step 0 to the next multiple of this many
  *   milliseconds from the trace's start, so that a fix that settles an earlier step faster does not
  *   shift the virtual-clock phase of later steps (docs/regression_motion.md, "Step start
- *   alignment"). `null` or `0` disables alignment (opt-in, so multi-step traces with transient
- *   timers such as Snackbars are not expired between steps); [DEFAULT_STEP_PERIOD_MS] is the
- *   recommended value for screens with continuous animations.
+ *   alignment"). `null` or `0` disables alignment (opt-in, because `ComposeTestRule`'s
+ *   `MainTestClock` shares a single `TestCoroutineScheduler` between animation frames and `delay()`
+ *   timers, so advancing the clock between steps expires transient timers such as Material 3
+ *   `Snackbar`s, tooltips, and `DelayedOnsets`; standard Compose animations such as
+ *   `rememberInfiniteTransition`, `CircularProgressIndicator`, and `LaunchedEffect` loops under
+ *   `settleDurationMs` do not drift when disabled). [DEFAULT_STEP_PERIOD_MS] is the recommended
+ *   opt-in value for screens whose animations read absolute virtual clock time.
  */
 data class FrameSampling(
   val intervalMs: Long = DEFAULT_INTERVAL_MS,
@@ -107,10 +111,11 @@ data class FrameSampling(
     const val DEFAULT_MAX = 20
 
     /**
-     * Default step alignment period in Compose-to-Compose frame captures: 10 seconds, just above
-     * the 9.6 s bounded-settle limit, so any step that settles lands in the same slot on both
-     * sides.
+     * Recommended opt-in step alignment period in Compose-to-Compose frame captures: 15 seconds,
+     * comfortably above the maximum duration of a settling step (touch/gesture + default frame
+     * sampling + 9.6 s bounded settle ≈ 11.5 s), so any step that settles lands in the same slot on
+     * both sides without splitting across a boundary.
      */
-    const val DEFAULT_STEP_PERIOD_MS = 10_000L
+    const val DEFAULT_STEP_PERIOD_MS = 15_000L
   }
 }

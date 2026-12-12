@@ -198,14 +198,21 @@ A first version of the frame sampling, enough to show it on a real screen:
     step <n>` that is UNMATCHED and includes the first differing frame's offset
     and differing aspects, so a regression check fails on a motion change with
     actionable details. Use it only when both sides are the same toolkit.
-*   **Step start alignment.** When a fix makes an earlier step settle faster,
-    starting the next step immediately would shift the virtual-clock phase of
-    later animations and cause a false motion alarm. In Compose-to-Compose
-    frame captures, `TraceRunner` aligns each step after step 0 to the next
-    multiple of `FrameSampling.stepPeriodMs` from the trace start (default
-    10,000 ms, just above the 9.6 s bounded-settle limit; configurable via
-    `-Dui_verification.frames.step_period_ms=<ms>` or `0` to disable, and
-    disabled by default in migrations).
+*   **Step start alignment.** `FrameSampling.stepPeriodMs` defaults to `0`
+    (disabled, opt-in via `-Dui_verification.frames.step_period_ms=<ms>`):
+    `ComposeTestRule`'s `MainTestClock` shares a single `TestCoroutineScheduler`
+    between animation frames and `delay()` timers, so advancing the clock
+    between steps would expire transient timers such as Material 3 `Snackbar`s
+    (`Short` = 4 s, `Long` = 10 s), tooltips, and `DelayedOnsets` (`1000 ms`).
+    Standard Compose animations (`rememberInfiniteTransition`,
+    `CircularProgressIndicator`, `AnimatedVisibility`, and `LaunchedEffect`
+    loops under `settleDurationMs`) anchor to their own start frame or advance
+    equal virtual time on both sides, so they do not drift when alignment is
+    disabled. For screens whose animations read absolute virtual clock time
+    (`withFrameNanos` / `SystemClock.uptimeMillis`), opt in with
+    `FrameSampling.DEFAULT_STEP_PERIOD_MS` (`15_000 ms`, comfortably above the
+    ~11.5 s maximum of touch/gesture + default frame sampling + 9.6 s bounded
+    settle so settling steps do not split across a slot boundary).
 
 Tests: `MotionEndToEndTest` (a Compose slide and fade, a View `ValueAnimator`,
 a step that moves nothing, an endless View animation, a rerun, a motion-only
