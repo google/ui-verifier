@@ -79,7 +79,12 @@ class ArticleSeam : VerifierSeam() {
     `DisplayProfile.PHONE_COMPACT_DARK` with `UI_MODE_NIGHT_YES` and full
     traces on every profile), or custom `DisplayProfile` instances (paired with
     `onProfileSetup(profile)` and optional `screenOnly = true`) to verify dark
-    and custom app themes without multiplying trace execution time.
+    and custom app themes without multiplying trace execution time. For
+    fragments reused inside a `BottomSheetDialogFragment` or `ViewPager2`, add
+    `ConstrainedHeightHost.PROFILE` (`phone_compact_wrap`, `screenOnly = true`)
+    and install `ConstrainedHeightHost.install(...)` in `onLaunched` when that
+    profile is active to check `AT_MOST` / `WRAP_CONTENT` sizing (`root height`
+    and `root scroll`) in a single static pass.
 *   `adapters()`: capture adapters of libraries, by default
     `MaterialAdapters.ALL`.
 *   `timeZone()` and `locale()`: the default time zone and the locale of the

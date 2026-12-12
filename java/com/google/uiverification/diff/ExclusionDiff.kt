@@ -175,6 +175,8 @@ internal object ExclusionDiff {
       SelectorDiff.AMBIGUOUS to Skip.CONTENT,
       SelectorDiff.MOVED to Skip.CONTENT,
       SelectorDiff.FOUND to Skip.CONTENT,
+      Diff.ROOT_BACKGROUND to Skip.CONTENT,
+      Diff.ROOT_SCROLL to Skip.CONTENT,
       FRAME_EDGES[0] to Skip.FRAME,
       FRAME_EDGES[1] to Skip.FRAME,
       FRAME_EDGES[2] to Skip.FRAME,

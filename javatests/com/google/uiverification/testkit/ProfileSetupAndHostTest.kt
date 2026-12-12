@@ -29,17 +29,24 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button as ComposeButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.google.uiverification.aspect.CaptureFiles
 import com.google.uiverification.aspect.DisplayProfile
 import com.google.uiverification.aspect.TraceShard
@@ -289,6 +296,107 @@ class ProfileSetupAndHostTest {
     for (profile in DisplayProfile.TWO_TIER.drop(1)) {
       assertThat(merged.getValue(profile).traces).isEmpty()
     }
+  }
+
+  @Test
+  fun constrainedHeightHostProfile_screenOnly_catchesFillMaxSizeWhileFullScreenMatches() {
+    val profiles = listOf(DisplayProfile.PHONE_COMPACT, ConstrainedHeightHost.PROFILE)
+
+    fun wrapSeam(useCompose: Boolean, fillMaxSize: Boolean): VerifierSeam =
+      object : VerifierSeam() {
+        private var wrapMode = false
+
+        override fun profiles(): List<DisplayProfile> = profiles
+
+        override fun seed() {}
+
+        override fun traces(): List<UiTrace> =
+          listOf(UiTrace("tap_convert", listOf(UiAction.Click(UiTarget(text = "Convert")))))
+
+        override fun onProfileSetup(profile: DisplayProfile) {
+          wrapMode = profile.name == ConstrainedHeightHost.PROFILE.name
+        }
+
+        override fun launchIntent(context: Context): Intent =
+          Intent(context, ComponentActivity::class.java)
+
+        override fun onLaunched(activity: Activity) {
+          val container =
+            if (wrapMode) {
+              ConstrainedHeightHost.install(
+                activity,
+                maxHeightDp = 400,
+                backgroundColor = AndroidColor.LTGRAY,
+                containerId = CONTAINER_ID,
+              )
+            } else {
+              FrameLayout(activity).apply {
+                id = CONTAINER_ID
+                activity.setContentView(this)
+              }
+            }
+          val density = activity.resources.displayMetrics.density
+          if (useCompose) {
+            container.addView(
+              ComposeView(activity).apply {
+                setContent {
+                  val rootModifier =
+                    if (fillMaxSize) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+                  Box(rootModifier) {
+                    Column(Modifier.fillMaxWidth()) {
+                      Box(Modifier.fillMaxWidth().height(120.dp)) { Text("Distance") }
+                      ComposeButton(onClick = {}) { Text("Convert") }
+                    }
+                  }
+                }
+              },
+              FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+            )
+          } else {
+            val col =
+              LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(
+                  TextView(activity).apply {
+                    text = "Distance"
+                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, (120 * density).toInt())
+                  }
+                )
+                addView(
+                  Button(activity).apply {
+                    text = "Convert"
+                    isAllCaps = false
+                  }
+                )
+              }
+            container.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+          }
+        }
+
+        override fun migrationTargets(activity: Activity): List<View?> =
+          listOf(activity.findViewById(CONTAINER_ID))
+      }
+
+    val capture = VerifierCapture(composeRule)
+    val legacyDir = folder.newFolder("wrap_legacy")
+    val okDir = folder.newFolder("wrap_ok")
+    val fillDir = folder.newFolder("wrap_fill")
+
+    capture.capture(wrapSeam(useCompose = false, fillMaxSize = false), legacyDir)
+    capture.capture(wrapSeam(useCompose = true, fillMaxSize = false), okDir)
+    capture.capture(wrapSeam(useCompose = true, fillMaxSize = true), fillDir)
+
+    val okReport = EquivalenceMatcher.match(legacyDir, okDir)
+    assertWithMessage(EquivalenceMatcher.summary(okReport))
+      .that(okReport.overall)
+      .isEqualTo(Verdict.MATCHED)
+
+    val fillReport = EquivalenceMatcher.match(legacyDir, fillDir)
+    assertThat(fillReport.screens.reports.getValue(DisplayProfile.PHONE_COMPACT).developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+    assertThat(fillReport.screens.reports.getValue(ConstrainedHeightHost.PROFILE).developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+    assertThat(fillReport.overall).isEqualTo(Verdict.UNMATCHED)
   }
 
   private fun counterSeam(
