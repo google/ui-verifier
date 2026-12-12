@@ -446,6 +446,8 @@ object CaptureJson {
         put("actions", buildJsonArray { for (action in aspect.actions) add(action) })
         put("customActions", buildJsonArray { for (label in aspect.customActions) add(label) })
         put("mergesDescendants", aspect.mergesDescendants)
+        if (aspect.selected != null) put("selected", aspect.selected)
+        if (aspect.isClearingSemantics) put("isClearingSemantics", true)
       }
       is ExcludedRegionAspect -> {
         put("declaredBy", aspect.declaredBy.name)
@@ -648,6 +650,8 @@ object CaptureJson {
           actions = o.list("actions").map { stringFromJson(it) },
           customActions = o.list("customActions").map { stringFromJson(it) },
           mergesDescendants = o.boolean("mergesDescendants"),
+          selected = o.booleanOrNull("selected"),
+          isClearingSemantics = o.booleanOrNull("isClearingSemantics") ?: false,
         )
       else -> throw IllegalArgumentException("Unknown aspect kind '$kind'")
     }

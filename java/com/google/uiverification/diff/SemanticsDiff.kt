@@ -49,6 +49,12 @@ object SemanticsDiff {
   /** The dimension of the check of whether the node merges the semantics of its descendants. */
   const val MERGES_DESCENDANTS = "merges descendants"
 
+  /** The dimension of the check of the selected state (`SemanticsProperties.Selected`). */
+  const val SELECTED = "selected"
+
+  /** The dimension of the check of whether the node clears descendant semantics. */
+  const val CLEARS_SEMANTICS = "clears semantics"
+
   /** The content [AspectMatcher] pairs the aspects by: the role and the actions. */
   fun content(aspect: SemanticsAspect): String = "${aspect.role} ${aspect.actions}"
 
@@ -67,8 +73,50 @@ object SemanticsDiff {
           legacy.mergesDescendants.toString(),
           migrated.mergesDescendants.toString(),
         ),
+        check(SELECTED, legacy.selected?.toString(), migrated.selected?.toString()),
+        check(
+          CLEARS_SEMANTICS,
+          legacy.isClearingSemantics.toString(),
+          migrated.isClearingSemantics.toString(),
+        ),
       ),
     )
+
+  /**
+   * Computes the effective merged semantics of a merging [root] (`mergesDescendants == true`,
+   * `isClearingSemantics == false`) combined with its non-clearing, non-merging [descendants] in
+   * capture order, following Compose's `SemanticsConfiguration.mergeChild` rules:
+   * - Scalar properties (`role`, `stateDescription`, `progress`, `selected`): parent wins, else the
+   *   first descendant that sets one.
+   * - `actions`: sorted union of action names.
+   * - `customActions`: concatenation of parent's and descendants' custom actions in capture order.
+   */
+  internal fun merge(root: SemanticsAspect, descendants: List<SemanticsAspect>): SemanticsAspect {
+    var role = root.role
+    var stateDescription = root.stateDescription
+    var progress = root.progress
+    var selected = root.selected
+    val actions = LinkedHashSet<String>(root.actions)
+    val customActions = ArrayList<String>(root.customActions)
+    for (child in descendants) {
+      if (role == null) role = child.role
+      if (stateDescription == null) stateDescription = child.stateDescription
+      if (progress == null) progress = child.progress
+      if (selected == null) selected = child.selected
+      actions.addAll(child.actions)
+      customActions.addAll(child.customActions)
+    }
+    val sortedActions = ArrayList(actions)
+    sortedActions.sort()
+    return root.copy(
+      role = role,
+      stateDescription = stateDescription,
+      progress = progress,
+      actions = sortedActions,
+      customActions = customActions,
+      selected = selected,
+    )
+  }
 
   /** Describes a progress as `current in start..end`, with its steps when it has any. */
   private fun describe(progress: SemanticsAspect.ProgressRange): String {

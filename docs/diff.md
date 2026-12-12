@@ -1146,13 +1146,31 @@ Compose merges it into an ancestor) that a View screen has no counterpart of
     by its name: `OnClick`, `SetProgress`, `ScrollBy`, `Expand`, ...), and the
     labels of the custom actions;
 *   whether the node merges the semantics of its descendants, the boundary of
-    what a screen reader speaks as one element.
+    what a screen reader speaks as one element;
+*   whether the node is selected (`SemanticsProperties.Selected`, set by
+    `Modifier.selectable` on tabs, chips, and radio rows);
+*   whether the node clears descendant semantics (`Modifier.clearAndSetSemantics`).
 
-`SemanticsDiff` pairs them by role and actions, then by overlap, and compares
-every value exactly; each pair is one finding with a check per value
-(`role`, `state description`, `progress`, `semantics actions`,
-`custom actions`, `merges descendants`), and an aspect without a partner is
-missing or unexpected. They decide, as the affordances do in this comparison.
+`SemanticsDiff` pairs them in four steps:
+
+1.  Exact 1:1 matches (`overlapFallback = false`), consuming identical aspects.
+2.  Symmetric merged-subtree pairing (legacy N-vs-1, then migrated 1-vs-N): an
+    unpaired merging root (`mergesDescendants == true`,
+    `isClearingSemantics == false`) and its unpaired non-merging, non-clearing
+    descendants (walking `CaptureNode.parentId` without crossing another merging
+    or clearing boundary) are merged by Compose's `mergeChild` rules and paired
+    with an overlapping unpaired single aspect on the other side when every
+    merged property matches. Splitting semantics across an extracted child
+    composable under a clickable/merging parent therefore stays `MATCHED`, while
+    splitting across a non-merging parent, introducing `clearAndSetSemantics`,
+    or dropping any semantic property stays `UNMATCHED`.
+3.  Regular pairing by role and actions, then by overlap, comparing every value
+    exactly (`role`, `state description`, `progress`, `semantics actions`,
+    `custom actions`, `merges descendants`, `selected`, `clears semantics`).
+4.  Unpaired aspects are reported as missing or unexpected (or unverified over
+    an unobserved area).
+
+They decide, as the affordances do in this comparison.
 A slider whose position a change reads differently is `UNMATCHED` on
 `progress` even when it draws the same.
 

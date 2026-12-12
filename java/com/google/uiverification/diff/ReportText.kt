@@ -720,7 +720,8 @@ object ReportText {
       is ContentDescriptionAspect -> "Description(${aspect.description},${aspect.bounds})"
       is SemanticsAspect ->
         "Semantics(${aspect.role},${aspect.stateDescription},${aspect.progress}," +
-          "${aspect.actions},${aspect.customActions},${aspect.mergesDescendants},${aspect.bounds})"
+          "${aspect.actions},${aspect.customActions},${aspect.mergesDescendants}," +
+          "${aspect.selected},${aspect.isClearingSemantics},${aspect.bounds})"
       is UnverifiedAspect -> "Unverified(${aspect.reason},${aspect.bounds})"
       is ExcludedRegionAspect ->
         "Excluded(${aspect.declaredBy},${aspect.className},${aspect.skip},${aspect.bounds})"
@@ -885,8 +886,10 @@ object ReportText {
     append("semantics")
     if (aspect.role != null) append(" ${aspect.role}")
     if (aspect.stateDescription != null) append(" state=\"${aspect.stateDescription}\"")
+    if (aspect.selected != null) append(" selected=${aspect.selected}")
     if (aspect.actions.isNotEmpty()) append(" ${aspect.actions}")
     if (aspect.customActions.isNotEmpty()) append(" custom=${aspect.customActions}")
+    if (aspect.isClearingSemantics) append(" clears")
   }
 
   /**

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -244,8 +245,134 @@ class ComposeToComposeEndToEndTest {
         },
       )
 
-    assertThat(report.findings.mapNotNull { it.legacy as? SemanticsAspect }).isEmpty()
-    assertThat(report.findings.mapNotNull { it.migrated as? SemanticsAspect }).isEmpty()
+    val legacySemantics = report.findings.mapNotNull { it.legacy as? SemanticsAspect }
+    val migratedSemantics = report.findings.mapNotNull { it.migrated as? SemanticsAspect }
+    assertThat(legacySemantics.filter { it.progress != null }).isEmpty()
+    assertThat(migratedSemantics.filter { it.progress != null }).isEmpty()
+    assertThat(legacySemantics.single().isClearingSemantics).isTrue()
+    assertThat(migratedSemantics.single().isClearingSemantics).isTrue()
+  }
+
+  @Test
+  fun selectableSelectedState_matchesSameAndCatchesFlip() {
+    val matched =
+      compare(
+        base = {
+          Box(Modifier.size(120.dp, 48.dp).selectable(selected = true, onClick = {})) {
+            Text("Home")
+          }
+        },
+        candidate = {
+          Box(Modifier.size(120.dp, 48.dp).selectable(selected = true, onClick = {})) {
+            Text("Home")
+          }
+        },
+      )
+    assertWithMessage(ReportText.summary(matched))
+      .that(matched.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    val flipped =
+      compare(
+        base = {
+          Box(Modifier.size(120.dp, 48.dp).selectable(selected = true, onClick = {})) {
+            Text("Home")
+          }
+        },
+        candidate = {
+          Box(Modifier.size(120.dp, 48.dp).selectable(selected = false, onClick = {})) {
+            Text("Home")
+          }
+        },
+      )
+    assertWithMessage(ReportText.summary(flipped))
+      .that(flipped.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+    assertThat(unmatchedDimensions(flipped)).contains(SemanticsDiff.SELECTED)
+  }
+
+  @Test
+  fun clearAndSetSemanticsVsSemantics_catchesDifference() {
+    val report =
+      compare(
+        base = {
+          Box(Modifier.size(120.dp, 48.dp).clearAndSetSemantics { stateDescription = "On" }) {
+            Text("Wi-Fi")
+          }
+        },
+        candidate = {
+          Box(Modifier.size(120.dp, 48.dp).semantics { stateDescription = "On" }) { Text("Wi-Fi") }
+        },
+      )
+
+    assertWithMessage(ReportText.summary(report))
+      .that(report.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+    assertThat(unmatchedDimensions(report)).contains(SemanticsDiff.CLEARS_SEMANTICS)
+  }
+
+  @Test
+  fun mergedSubtreeSemanticsRefactor_matchesExtractedChildAndCatchesDropOrNonMerging() {
+    val consolidated: @Composable () -> Unit = {
+      Box(
+        Modifier.size(160.dp, 48.dp)
+          .clickable {}
+          .semantics {
+            stateDescription = "On"
+            customActions = listOf(CustomAccessibilityAction("Reset") { true })
+          }
+      ) {
+        Text("Wi-Fi")
+      }
+    }
+    val extractedChild: @Composable () -> Unit = {
+      Box(Modifier.size(160.dp, 48.dp).clickable {}) {
+        Box(
+          Modifier.size(160.dp, 48.dp).semantics {
+            stateDescription = "On"
+            customActions = listOf(CustomAccessibilityAction("Reset") { true })
+          }
+        ) {
+          Text("Wi-Fi")
+        }
+      }
+    }
+    val droppedState: @Composable () -> Unit = {
+      Box(Modifier.size(160.dp, 48.dp).clickable {}) {
+        Box(
+          Modifier.size(160.dp, 48.dp).semantics {
+            customActions = listOf(CustomAccessibilityAction("Reset") { true })
+          }
+        ) {
+          Text("Wi-Fi")
+        }
+      }
+    }
+    val nonMergingSplit: @Composable () -> Unit = {
+      Box(Modifier.size(160.dp, 48.dp)) {
+        Box(Modifier.size(160.dp, 48.dp).semantics { stateDescription = "On" }) { Text("Wi-Fi") }
+      }
+    }
+
+    val oneToTwo = compare(base = consolidated, candidate = extractedChild)
+    assertWithMessage(ReportText.summary(oneToTwo))
+      .that(oneToTwo.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    val twoToOne = compare(base = extractedChild, candidate = consolidated)
+    assertWithMessage(ReportText.summary(twoToOne))
+      .that(twoToOne.developerVerdict)
+      .isEqualTo(Verdict.MATCHED)
+
+    val dropped = compare(base = consolidated, candidate = droppedState)
+    assertWithMessage(ReportText.summary(dropped))
+      .that(dropped.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
+
+    val nonMerging = compare(base = consolidated, candidate = nonMergingSplit)
+    assertWithMessage(ReportText.summary(nonMerging))
+      .that(nonMerging.developerVerdict)
+      .isEqualTo(Verdict.UNMATCHED)
   }
 
   @Test

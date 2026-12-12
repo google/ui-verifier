@@ -81,6 +81,8 @@ object ComposeSemanticsCapture {
         actions = actions,
         customActions = config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label },
         mergesDescendants = config.isMergingSemanticsOfDescendants,
+        selected = config.getOrNull(SemanticsProperties.Selected),
+        isClearingSemantics = config.isClearingSemantics,
       )
     val empty =
       aspect.role == null &&
@@ -88,7 +90,9 @@ object ComposeSemanticsCapture {
         aspect.progress == null &&
         aspect.actions.isEmpty() &&
         aspect.customActions.isEmpty() &&
-        !aspect.mergesDescendants
+        !aspect.mergesDescendants &&
+        aspect.selected == null &&
+        !aspect.isClearingSemantics
     return if (empty) null else aspect
   }
 

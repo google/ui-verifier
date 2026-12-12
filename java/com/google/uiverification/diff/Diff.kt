@@ -1638,6 +1638,8 @@ object Diff {
     val migratedUnverified = migrated.aspectsOf<UnverifiedAspect>().filter { !it.unobservable }
     val semantics =
       compareComposeSemantics(
+        legacy,
+        migrated,
         legacySemantics,
         migratedSemantics,
         scope,
@@ -1693,24 +1695,210 @@ object Diff {
   }
 
   /**
-   * Pairs and compares the Compose semantics of one state ([SemanticsDiff]); an aspect left without
-   * a partner is unverified where it overlaps an unobserved area of the other screen, and otherwise
-   * missing or unexpected.
+   * Pairs and compares the Compose semantics of one state ([SemanticsDiff]) in 4 steps so unmerged
+   * semantics split across an extracted child composable under a merging parent (`mergesDescendants
+   * == true`) pair cleanly with the unsplit aspect on the other side:
+   * 1. Exact 1:1 matches (`overlapFallback = false`), consuming identical individual aspects.
+   * 2. Symmetric merged-subtree pairing (legacy N-vs-1, then migrated 1-vs-N) for remaining
+   *    unpaired aspects under a merging root whose merged properties match an overlapping unpaired
+   *    aspect on the other side.
+   * 3. Regular pairing (`role + actions`, then overlap fallback) on still-unmatched aspects.
+   * 4. Unpaired reporting (unverified over unobserved areas, otherwise missing or unexpected).
    */
   private fun compareComposeSemantics(
+    legacyState: ScreenState,
+    migratedState: ScreenState,
     legacy: List<SemanticsAspect>,
     migrated: List<SemanticsAspect>,
     scope: AnchorScope,
     legacyUnverified: List<UnverifiedAspect>,
     migratedUnverified: List<UnverifiedAspect>,
   ): List<Finding> {
+    if (legacy.isEmpty() && migrated.isEmpty()) return emptyList()
     val findings = ArrayList<Finding>()
-    val result = AspectMatcher.match(legacy, migrated, scope, SemanticsDiff::content)
-    for (match in result.matches) {
+    val legacyConsumed = BooleanArray(legacy.size)
+    val migratedConsumed = BooleanArray(migrated.size)
+
+    // Step 1: Exact 1:1 matches (no overlap fallback).
+    val exact =
+      AspectMatcher.matchSimilar(
+        legacy,
+        migrated,
+        scope,
+        similar = { l, m -> SemanticsDiff.compare(l, m).verdict == Verdict.MATCHED },
+        overlapFallback = false,
+      )
+    for (match in exact.matches) {
+      findings += SemanticsDiff.compare(match.legacy, match.migrated)
+      legacyConsumed[match.legacyIndex] = true
+      migratedConsumed[match.migratedIndex] = true
+    }
+
+    // Step 2a: Legacy merged-subtree groups (N-vs-1) against remaining unmatched migrated aspects.
+    pairMergedSemanticsGroups(
+      groupState = legacyState,
+      allGroupAspects = legacy,
+      groupConsumed = legacyConsumed,
+      singleAspects = migrated,
+      singleConsumed = migratedConsumed,
+      scope = scope,
+      groupIsLegacy = true,
+      findings = findings,
+    )
+
+    // Step 2b: Migrated merged-subtree groups (1-vs-N) against remaining unmatched legacy aspects.
+    pairMergedSemanticsGroups(
+      groupState = migratedState,
+      allGroupAspects = migrated,
+      groupConsumed = migratedConsumed,
+      singleAspects = legacy,
+      singleConsumed = legacyConsumed,
+      scope = scope,
+      groupIsLegacy = false,
+      findings = findings,
+    )
+
+    // Step 3: Regular pairing (role + actions, then overlap fallback) on remaining aspects.
+    val remLegacy = ArrayList<SemanticsAspect>()
+    for (i in legacy.indices) {
+      if (!legacyConsumed[i]) remLegacy += legacy[i]
+    }
+    val remMigrated = ArrayList<SemanticsAspect>()
+    for (j in migrated.indices) {
+      if (!migratedConsumed[j]) remMigrated += migrated[j]
+    }
+    val remaining = AspectMatcher.match(remLegacy, remMigrated, scope, SemanticsDiff::content)
+    for (match in remaining.matches) {
       findings += SemanticsDiff.compare(match.legacy, match.migrated)
     }
-    unpaired(result, legacyUnverified, migratedUnverified, findings)
+
+    // Step 4: Unpaired reporting.
+    unpaired(remaining, legacyUnverified, migratedUnverified, findings)
     return findings
+  }
+
+  private class MergedSemanticsGroup(val memberIndices: List<Int>, val merged: SemanticsAspect)
+
+  private fun pairMergedSemanticsGroups(
+    groupState: ScreenState,
+    allGroupAspects: List<SemanticsAspect>,
+    groupConsumed: BooleanArray,
+    singleAspects: List<SemanticsAspect>,
+    singleConsumed: BooleanArray,
+    scope: AnchorScope,
+    groupIsLegacy: Boolean,
+    findings: MutableList<Finding>,
+  ) {
+    val groups = buildMergedSemanticsGroups(groupState, allGroupAspects, groupConsumed)
+    if (groups.isEmpty()) return
+    val remSinglePos = ArrayList<Int>()
+    val remSingles = ArrayList<SemanticsAspect>()
+    for (pos in singleAspects.indices) {
+      if (!singleConsumed[pos]) {
+        remSinglePos += pos
+        remSingles += singleAspects[pos]
+      }
+    }
+    if (remSingles.isEmpty()) return
+    val mergedAspects = ArrayList<SemanticsAspect>(groups.size)
+    for (group in groups) mergedAspects += group.merged
+    val matches =
+      if (groupIsLegacy) {
+        AspectMatcher.matchSimilar(
+          mergedAspects,
+          remSingles,
+          scope,
+          similar = ::mergedSemanticsMatches,
+          overlapFallback = false,
+        )
+      } else {
+        AspectMatcher.matchSimilar(
+          remSingles,
+          mergedAspects,
+          scope,
+          similar = ::mergedSemanticsMatches,
+          overlapFallback = false,
+        )
+      }
+    for (match in matches.matches) {
+      val group = groups[if (groupIsLegacy) match.legacyIndex else match.migratedIndex]
+      val singlePos = remSinglePos[if (groupIsLegacy) match.migratedIndex else match.legacyIndex]
+      findings += SemanticsDiff.compare(match.legacy, match.migrated)
+      for (memberIdx in group.memberIndices) {
+        groupConsumed[memberIdx] = true
+      }
+      singleConsumed[singlePos] = true
+    }
+  }
+
+  private fun mergedSemanticsMatches(legacy: SemanticsAspect, migrated: SemanticsAspect): Boolean =
+    (legacy.bounds overlaps migrated.bounds) &&
+      SemanticsDiff.compare(legacy, migrated).verdict == Verdict.MATCHED
+
+  /**
+   * Builds merging groups among unconsumed [aspects] using [state]'s node parent chain: each
+   * unconsumed merging root (`mergesDescendants == true`, `isClearingSemantics == false`) is
+   * grouped with all unconsumed non-merging, non-clearing descendant aspects whose path to that
+   * root does not cross another merging or clearing boundary.
+   */
+  private fun buildMergedSemanticsGroups(
+    state: ScreenState,
+    aspects: List<SemanticsAspect>,
+    consumed: BooleanArray,
+  ): List<MergedSemanticsGroup> {
+    if (state.nodes.isEmpty() || aspects.size < 2) return emptyList()
+    val boundaryNodes = HashSet<NodeId>()
+    val unconsumedRootByNodeId = HashMap<NodeId, Int>()
+    for (i in aspects.indices) {
+      val aspect = aspects[i]
+      if (aspect.mergesDescendants || aspect.isClearingSemantics) {
+        boundaryNodes += aspect.nodeId
+        if (!consumed[i] && aspect.mergesDescendants && !aspect.isClearingSemantics) {
+          if (aspect.nodeId !in unconsumedRootByNodeId) {
+            unconsumedRootByNodeId[aspect.nodeId] = i
+          }
+        }
+      }
+    }
+    if (unconsumedRootByNodeId.isEmpty()) return emptyList()
+    val parentOf = HashMap<NodeId, NodeId?>(state.nodes.size)
+    for (node in state.nodes) {
+      parentOf[node.id] = node.parentId
+    }
+    val descendantsByRoot = LinkedHashMap<Int, MutableList<Int>>()
+    for (i in aspects.indices) {
+      if (consumed[i]) continue
+      val aspect = aspects[i]
+      if (aspect.mergesDescendants || aspect.isClearingSemantics) continue
+      val visited = HashSet<NodeId>()
+      visited += aspect.nodeId
+      var cursor = parentOf[aspect.nodeId]
+      while (cursor != null && visited.add(cursor)) {
+        if (cursor in boundaryNodes) {
+          val rootIndex = unconsumedRootByNodeId[cursor]
+          if (rootIndex != null) {
+            val list = descendantsByRoot.getOrPut(rootIndex) { ArrayList() }
+            list.add(i)
+          }
+          break
+        }
+        cursor = parentOf[cursor]
+      }
+    }
+    if (descendantsByRoot.isEmpty()) return emptyList()
+    val groups = ArrayList<MergedSemanticsGroup>(descendantsByRoot.size)
+    for ((rootIndex, descendantIndices) in descendantsByRoot) {
+      val root = aspects[rootIndex]
+      val descendants = ArrayList<SemanticsAspect>(descendantIndices.size)
+      val members = ArrayList<Int>(descendantIndices.size + 1)
+      members += rootIndex
+      for (idx in descendantIndices) {
+        descendants += aspects[idx]
+        members += idx
+      }
+      groups += MergedSemanticsGroup(members, SemanticsDiff.merge(root, descendants))
+    }
+    return groups
   }
 
   /**

@@ -39,6 +39,10 @@ package com.google.uiverification.aspect
  * @property mergesDescendants whether the node merges the semantics of its descendants into its own
  *   (`Modifier.semantics(mergeDescendants = true)`, which the clickable and toggleable modifiers
  *   set): a boundary of what a screen reader speaks as one element.
+ * @property selected whether the node is selected (`SemanticsProperties.Selected`, set by
+ *   `Modifier.selectable` on tabs, chips, and radio rows), or `null` when unset.
+ * @property isClearingSemantics whether the node clears the semantics of its descendants
+ *   (`Modifier.clearAndSetSemantics`).
  */
 data class SemanticsAspect(
   override val nodeId: NodeId,
@@ -50,6 +54,8 @@ data class SemanticsAspect(
   val actions: List<String> = emptyList(),
   val customActions: List<String> = emptyList(),
   val mergesDescendants: Boolean = false,
+  val selected: Boolean? = null,
+  val isClearingSemantics: Boolean = false,
 ) : Aspect {
   override fun moved(dx: Float, dy: Float): SemanticsAspect = copy(bounds = bounds.moved(dx, dy))
 
