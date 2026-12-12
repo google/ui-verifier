@@ -308,23 +308,40 @@ cataloged in
         *   Dense 24-card Compose-to-Compose stress screen (24 multi-draw
             cards): `+25.43 ms` total (`+15.78 ms` pure OR + perimeter,
             `~0.66 ms` per multi-draw card), `+26.4 KB` JSON — well within R5.
-*   **Remaining future extensions (open):**
+*   **Remaining future extensions (low priority — deferred until real-world
+    demand appears):**
+    Empirical survey across 5 real-world Android OSS apps (`Home Assistant`,
+    `Thunderbird`, `Trail Sense`, `Wikipedia`, `ImageToolbox` — 10,203 `.kt`
+    files, 548 XML layouts, 915 XML drawables, and 9 real `report.txt` runs)
+    found **0 occurrences** (or 0 actual diffs) for each of the items below,
+    so they are intentionally deferred to avoid unnecessary complexity, R5
+    overhead, and false-negative risk:
     1.  **N-vs-M composite-vs-composite / partial contiguous intervals** (e.g.,
         3 modifiers refactored into `2 + 1` or `2` refactored into `2` different
-        splits; 0 occurrences of `N >= 3` chains found across 10,203 Kotlin
-        files in 5 OSS apps).
-    2.  **Remaining optional semantic properties** (`Heading`, `LiveRegion`,
-        `Error`) — `Selected`, `isClearingSemantics`, and symmetric merged-subtree
-        pairing (`1-vs-N` / `N-vs-1`) for unmerged `SemanticsAspect`s split across
-        extracted child composables under a merging parent are now implemented in
-        `SemanticsAspect`, `ComposeSemanticsCapture`, `CaptureJson`,
-        `SemanticsDiff`, and `Diff.compareComposeSemantics`.
+        splits) — **0 occurrences** of `N >= 3` chained draw modifiers across
+        all 10,203 Kotlin files (`N == 2` only: 30 occurrences, 100% covered by
+        `1-or-N`).
+    2.  **Remaining optional semantic properties (`Heading`, `LiveRegion`,
+        `Error`)** — **0 occurrences** across all 5 OSS apps. (`Selected`,
+        `isClearingSemantics`, and symmetric merged-subtree pairing `1-vs-N` /
+        `N-vs-1` for unmerged `SemanticsAspect`s split across extracted child
+        composables under a merging parent are implemented in `SemanticsAspect`,
+        `ComposeSemanticsCapture`, `CaptureJson`, `SemanticsDiff`, and
+        `Diff.compareComposeSemantics`.)
     3.  **[limitation.md: One drawable that draws several images](limitation.md#one-drawable-that-draws-several-images)**
         (e.g., `RatingBar`'s single progress drawable vs. a Compose `Row` of 5
-        `Icon` stars).
+        `Icon` stars) — **0 `<RatingBar>`** and **0 views with `>= 2` compound
+        drawables** across all 548 XML layouts (only 4 multi-drawable
+        `<layer-list>` files, mostly splash screens).
     4.  **[TODO: Tolerate a one-pixel difference of a small image's ink box](#tolerate-a-one-pixel-difference-of-a-small-images-ink-box)**
         ([limitation.md](limitation.md#a-one-pixel-difference-of-a-small-icons-ink-box))
-        via per-candidate 1 px-padded union box OR.
+        via per-candidate 1 px-padded union box OR — **0 actual ink-box or
+        fingerprint diffs** across all 9 real OSS `report.txt` runs (and would
+        add ~15 extra pixel passes and ~2 KB JSON per icon under R5).
+    5.  **`Modifier.animateBounds` / `SharedTransitionLayout` / `LookaheadScope`
+        and 3D `rotationX`/`rotationY` / `AnimatedImageVector`** — **0
+        occurrences** across all 5 OSS apps (only 4 Lottie calls in 1 Wikipedia
+        onboarding activity).
 
 ### Scope Compose-to-Compose strictness on hybrid View + Compose screens
 
