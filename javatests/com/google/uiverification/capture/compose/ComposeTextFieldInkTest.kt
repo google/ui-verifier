@@ -625,16 +625,43 @@ class ComposeTextFieldInkTest {
   }
 
   @Test
-  fun scaledFieldIsUnverified() {
+  fun nonUniformlyScaledFieldIsUnverified() {
     show {
       BasicTextField(
         TextFieldState(SHORT),
-        PLACED.width(200.dp).scale(1.5f),
+        PLACED.width(200.dp).scale(scaleX = 1.5f, scaleY = 1f),
         textStyle = RED,
         cursorBrush = NO_CURSOR,
       )
     }
     assertUnverified(ComposeTextCapture.SCALED_OR_ROTATED)
+  }
+
+  @Test
+  fun uniformlyScaledFieldReportsScaledGeometryAndFontSize() {
+    show {
+      androidx.compose.foundation.layout.Column {
+        BasicTextField(
+          TextFieldState(SHORT),
+          PLACED.width(200.dp),
+          textStyle = RED,
+          cursorBrush = NO_CURSOR,
+        )
+        BasicTextField(
+          TextFieldState(SHORT),
+          PLACED.width(200.dp).scale(1.5f),
+          textStyle = RED,
+          cursorBrush = NO_CURSOR,
+        )
+      }
+    }
+    val texts = aspects().filterIsInstance<TextAspect>()
+    assertThat(texts).hasSize(2)
+    val unscaled = texts[0]
+    val scaled = texts[1]
+    assertThat(scaled.text).isEqualTo(SHORT)
+    assertThat(scaled.style?.fontSize).isWithin(0.5f).of(unscaled.style!!.fontSize * 1.5f)
+    assertThat(scaled.bounds.width).isWithin(1f).of(unscaled.bounds.width * 1.5f)
   }
 
   // Harness.
