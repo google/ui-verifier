@@ -135,19 +135,29 @@ internal object ViewTextStyleCapture {
   }
 
   /**
-   * The typeface's weight. It is dropped below API 28, which has no [Typeface.getWeight]: only
-   * [Typeface.isBold] is known there, and a typeface that is not bold can be of any weight below
-   * bold, for example `sans-serif-medium`. It is also dropped when the paint emboldens the glyphs
-   * itself ([TextPaint.isFakeBoldText]), because the result depends on the font that is drawn.
+   * The typeface's weight, or at least [BOLD_WEIGHT] when the paint emboldens the glyphs itself
+   * ([TextPaint.isFakeBoldText]).
+   *
+   * It is dropped below API 28, which has no [Typeface.getWeight]: only [Typeface.isBold] is known
+   * there, and a typeface that is not bold can be of any weight below bold, for example
+   * `sans-serif-medium`.
+   *
+   * Spans such as Markdown headings and strong emphasis (e.g. Markwon's `HeadingSpan` and
+   * `StrongEmphasisSpan`) and Android's bold fallback for typefaces without a bold face request
+   * bold via `paint.isFakeBoldText = true` while leaving the typeface weight at 400. Compose has no
+   * fake-bold flag and expresses bold via `FontWeight.Bold` (700), so reporting at least
+   * [BOLD_WEIGHT] lets equivalent View and Compose text match and catches regressions where bold is
+   * dropped.
    */
   private fun fontWeight(paint: TextPaint): Int? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || paint.isFakeBoldText) return null
-    return typeface(paint).weight
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+    val weight = typeface(paint).weight
+    return if (paint.isFakeBoldText) maxOf(weight, BOLD_WEIGHT) else weight
   }
 
   /**
    * Whether the typeface is italic. It is dropped when the paint slants the glyphs itself
-   * ([TextPaint.getTextSkewX]), for the same reason as fake bold in [fontWeight].
+   * ([TextPaint.getTextSkewX]), because the slant is synthetic rather than a typeface property.
    */
   private fun italic(paint: TextPaint): Boolean? {
     if (paint.textSkewX != 0f) return null
@@ -163,4 +173,6 @@ internal object ViewTextStyleCapture {
 
   /** A paint without a typeface draws with the default one. */
   private fun typeface(paint: TextPaint): Typeface = paint.typeface ?: Typeface.DEFAULT
+
+  private const val BOLD_WEIGHT = 700
 }

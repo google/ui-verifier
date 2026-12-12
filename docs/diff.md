@@ -66,7 +66,7 @@ keeps the set. The declarations are:
 | Ellipsized text (`TextAspect.ellipsized`)               | the end of its lines (right, or left for right-to-left text) | "Ellipsized text"                                      |
 
 The style properties that the general text capture drops (a shader or color
-filter, fake bold, skew, font variations, the weight below API 28; see
+filter, skew, font variations, the weight below API 28; see
 [Text style](text_capture.md#text-style)) are not declared: they depend on how
 the app draws one text, and the difference may be the one the migration
 introduced.

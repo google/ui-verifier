@@ -586,17 +586,22 @@ resolve a `FontWeight` through the same font system; the
 actually drawn is available from API 31 (`TextRunShaper` and
 `PositionedGlyphs.getFont`), and the same TODO decides whether to use it.
 
+When the paint emboldens the glyphs itself (`Paint.isFakeBoldText`), as Markdown
+spans (for example Markwon's `HeadingSpan` and `StrongEmphasisSpan`) and
+Android's bold fallback for typefaces without a bold face do, the capture
+reports at least weight 700 (`maxOf(typeface.weight, 700)`). Compose has no
+fake-bold flag and expresses bold via `FontWeight.Bold` (700), so reporting at
+least 700 lets equivalent View and Compose text match and catches regressions
+where bold is dropped (`fakeBold_reportsAtLeastBoldWeight`). From API 28
+`TextView.setTypeface(typeface, BOLD)` asks for weight 700 directly and leaves
+fake bold off; `boldStyle_asksForWeight700` checks this for the default, serif,
+and monospace families.
+
 The weight is dropped:
 
 *   below API 28, which has no `Typeface.getWeight()`: only `Typeface.isBold()`
     is known, and a typeface that is not bold can have any weight below bold,
     for example `sans-serif-medium`;
-*   when the paint emboldens the glyphs itself (`Paint.isFakeBoldText`).
-    Emboldening the regular font does not draw the bold font
-    (`fakeBold_dropsTheWeight`), so it matches no weight. From API 28
-    `TextView.setTypeface(typeface, BOLD)` asks for weight 700 instead and
-    leaves fake bold off; `boldStyle_asksForWeight700` checks this for the
-    default, serif, and monospace families;
 *   when the paint sets font variation axes (`Paint.getFontVariationSettings`),
     which can change the weight of a variable font independently of the
     typeface.
@@ -707,7 +712,7 @@ needed by an evaluation task yet.
 | D6  | The color is the paint color, without the alpha of the node and its ancestors.                                                                                             | Node alpha fades the whole node and combines with the text color differently with and without an offscreen layer.                                                                                                              |
 | D7  | The font size is `getTextSize()`, which already includes font scaling, times only the vertical scale of the View matrices.                                                 | The drawn glyphs are that size: the ink matches an unscaled text of the reported size.                                                                                                                                         |
 | D8  | The weight and italic are the requested ones, from the typeface.                                                                                                           | The same request draws the same glyphs. The drawn font is not exposed below API 31.                                                                                                                                            |
-| D9  | Fake bold and text skew drop the weight and italic instead of counting as bold and italic.                                                                                 | They draw neither the regular nor the bold or italic font, so no value describes them.                                                                                                                                         |
+| D9  | Fake bold reports at least weight 700 (`maxOf(typeface.weight, 700)`); text skew drops italic.                                                                             | Markdown spans (e.g. Markwon `HeadingSpan`/`StrongEmphasisSpan`) and Android's bold fallback use `isFakeBoldText` where Compose uses `FontWeight.Bold` (`700`), while text skew draws a sheared slant rather than an italic face. |
 | D10 | A View hint is read from `getHint()`, unless a library adapter owns it.                                                                                                    | The framework draws `mHint`, which `getHint()` returns unless a library overrides it; the library's adapter knows the override. Detecting the hint by drawing misses hints in the background color and changes the `TextView`. |
 | D11 | The hint is placed by a layout rebuilt from public values, and its baselines are compared.                                                                                 | `ViewHintInkTest` matches its extent and baselines with the ink in every case; the hint layout is private.                                                                                                                     |
 | D12 | A Compose text field's layout is used as reported and placed at the one descendant leaf of its size whose parent publishes its first baseline; otherwise it is unverified. | The field reports the layout it paints; the drawing node is the only node sized to it whose parent publishes its baseline. Otherwise the position would be guessed ([overview.md R2]).                                         |
