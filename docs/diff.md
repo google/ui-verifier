@@ -873,7 +873,7 @@ images are paired with images:
     dropped background decides the developer verdict; an unpaired drawable is
     missing or unexpected (or unverified next to an unobserved node), and
     `unpairedDrawables` is empty.
-    *   **Perimeter-band fingerprint (`PerimeterFingerprint`).** Each Compose
+    *   **Perimeter-band fingerprint (`PerimeterFingerprint`).** Each
         `DrawableAspect` also carries a 4-edge × 6-segment perimeter-band
         fingerprint of thickness `ceil(1.dp)` (`maxDifference <= 1`), so thin
         `1.dp` borders (including low-contrast Material 3 `outlineVariant`) and

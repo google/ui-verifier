@@ -331,8 +331,9 @@ internal object DelayedOnsets {
     next: CaptureResult,
     tolerances: Tolerances,
   ): Boolean {
-    val action = step.action
+    val action = if (step.action is UiAction.Interrupt) step.action.action else step.action
     when (action) {
+      is UiAction.Interrupt -> return true
       is UiAction.PressBack,
       is UiAction.Swipe,
       is UiAction.Drag -> return true

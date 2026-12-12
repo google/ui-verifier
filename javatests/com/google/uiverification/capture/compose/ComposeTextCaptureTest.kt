@@ -209,10 +209,19 @@ class ComposeTextCaptureTest {
   }
 
   @Test
-  fun textInAScaledLayerIsUnverified() {
-    composeRule.setContent { Box(Modifier.scale(0.5f)) { Text("Hello") } }
+  fun uniformlyScaledTextReportsScaledGeometryAndFontSize() {
+    composeRule.setContent {
+      Column {
+        Text("Hello", fontSize = 20.sp)
+        Box(Modifier.scale(0.5f)) { Text("Hello", fontSize = 20.sp) }
+      }
+    }
 
-    assertThat(aspects().single()).isInstanceOf(UnverifiedAspect::class.java)
+    val (plain, scaled) = aspects().map { it as TextAspect }
+    assertThat(scaled.text).isEqualTo("Hello")
+    assertThat(scaled.style!!.fontSize).isWithin(0.01f).of(plain.style!!.fontSize * 0.5f)
+    assertThat(scaled.bounds.width).isWithin(0.1f).of(plain.bounds.width * 0.5f)
+    assertThat(scaled.bounds.height).isWithin(0.1f).of(plain.bounds.height * 0.5f)
   }
 
   @Test

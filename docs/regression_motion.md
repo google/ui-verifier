@@ -172,15 +172,21 @@ A first version of the frame sampling, enough to show it on a real screen:
     naming non-text nodes by their content description when present; `--html`
     shows each step's frames as a film strip, both sides one above the other,
     with the differing frames outlined.
-*   **Trajectories.** For each element that moves (a text by its text, any
-    other aspect by its kind and content description or node id),
-    `FrameDiff.trajectories` gives its x, y, size, opacity (of a text or an
-    image), and semantics progress (`SemanticsAspect.progress`) in every frame
-    on both sides. The text report says how a changed element moved on each
-    side ("'Images': x 540->54 over frames 0..5; now x 180->54 over frames
-    0..3"), followed by the first differing frame's concrete differences, and
-    the HTML page shows a table of the positions per frame with the differing
-    cells marked.
+*   **Trajectories.** Within each side, unique texts are tracked across frames
+    by their text (so list reorders stay continuous), while repeated texts and
+    all non-text aspects are tracked by their stable `(aspectKind, nodeId,
+    occurrenceOnNode)` identity so removing a sibling or changing a node's
+    `contentDescription` mid-animation never teleports or fragments a
+    trajectory. Across sides, tracks pair first by identical tracking key and
+    then by `(aspectKind, displayLabel)` for remaining unpaired tracks
+    (supporting migrations and Compose refactors that wrap a node in an extra
+    container). `FrameDiff.trajectories` gives each element's x, y, size,
+    opacity (of a text, image, or drawable), and semantics progress
+    (`SemanticsAspect.progress`) in every frame on both sides. The text report
+    says how a changed element moved on each side ("'Images': x 540->54 over
+    frames 0..5; now x 180->54 over frames 0..3"), followed by the first
+    differing frame's concrete differences, and the HTML page shows a table of
+    the positions per frame with the differing cells marked.
 *   **Faults.** `FrameDiff.invariantFaults` reports, for each element, a motion
     fault that one side has and the other does not: moving back against its
     direction along x or y (by more than 1 px in a migration, or by any pixel
@@ -214,9 +220,34 @@ A first version of the frame sampling, enough to show it on a real screen:
     ~11.5 s maximum of touch/gesture + default frame sampling + 9.6 s bounded
     settle so settling steps do not split across a slot boundary).
 
+*   **Scaled text & 2D-rotated drawables/images.** `ComposeTextCapture`
+    supports uniform positive screen scaling (`scaleX == scaleY > 0` without
+    rotation or skew), scaling bounds, baselines, and font sizes so
+    `graphicsLayer { scaleX = s; scaleY = s }` animations verify cleanly instead
+    of reporting false `UNVERIFIED` on intermediate frames. In Compose-to-Compose
+    mode, `ComposeImageCapture.transformedAspect` rasterizes non-90°-rotated 2D
+    affine drawables and images (`graphicsLayer { rotationZ = angle }`) into
+    their window-space bounding box via `android.graphics.Matrix`, so smooth
+    rotation animations match identically and catch angle/duration/color
+    mutants. Non-uniform text scaling, rotated text, and 3D perspective
+    transforms remain `UNVERIFIED`.
+*   **Mid-flight interruption & retargeting (`UiAction.Interrupt`).** A trace
+    step wrapped in `UiAction.Interrupt(afterMs, action)` dispatches `action`
+    exactly `afterMs` milliseconds after the preceding step (or after launch for
+    step 0) without waiting for the preceding animation to settle, skipping
+    `alignStepStart` and double-tap `touchWait` so both sides interrupt and
+    retarget at the exact same virtual timestamp (`TraceRunner.advanceForInterrupt`).
+
 Tests: `MotionEndToEndTest` (a Compose slide and fade, a View `ValueAnimator`,
 a step that moves nothing, an endless View animation, a rerun, a motion-only
-change).
+change) and `AnimationCornerCaseExperimentTest` (22 R1 corner-case tests
+covering under-damped `spring`, `AnimatedContent`, `Crossfade`,
+`animateContentSize`, `updateTransition` with `animateDp` + `animateColor`,
+`SeekableTransitionState`, `LazyColumn` + `animateItem`, `repeatable`, `snap`,
+`HorizontalPager`, `SwipeToDismissBox`, `Canvas` `drawArc`, `graphicsLayer`
+scale/rotationZ/3D rotationX, repeated/dynamic `FrameDiff` identity, mixed
+finite + continuous animations, `LookaheadScope` + `animateBounds`, and
+`UiAction.Interrupt` mid-flight retargeting).
 
 Demo: a Compose search screen whose results slide out sideways when the user
 goes back. Changing how far the results slide (from 0.75 to 0.25 of the

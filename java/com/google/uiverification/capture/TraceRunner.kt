@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewConfiguration
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.snapshots.Snapshot
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.Fact
 import com.google.uiverification.aspect.FrameCapture
@@ -414,60 +415,75 @@ object TraceRunner {
     var failure: Throwable? = null
     try {
       val sampling = extras.frames
-      // The frames of step [step] (null: the opening screen), with their screenshots under [name].
-      fun sampler(step: Int?): ((View) -> List<FrameCapture>)? =
+      fun frameCapture(step: Int?): ((Int, View) -> Pair<CaptureResult, String?>)? =
         if (sampling == null) null
         else
-          { r: View ->
-            // With the window focus followed, as the settle and the action have it, so that a
-            // window that opens or closes gets its focus change while its frames are sampled.
-            sampleFrames(r, sampling, WindowFocus.following(clock, r), framePending, awaitIdle) {
-              frame,
-              at ->
-              val capture =
-                captureStateA(
-                  at,
-                  adapters,
-                  excluded,
-                  state.scenario.migratedRoots(),
-                  strict,
-                  extras,
-                )
-              val path =
-                if (screenshots == null) null
-                else
-                  shoot(at)?.let { image ->
-                    try {
-                      screenshots.write(name, step, Screenshots.settleFrame(frame), image)
-                    } finally {
-                      image.recycle()
-                    }
+          { frame: Int, at: View ->
+            val capture =
+              captureStateA(at, adapters, excluded, state.scenario.migratedRoots(), strict, extras)
+            val path =
+              if (screenshots == null) null
+              else
+                shoot(at)?.let { image ->
+                  try {
+                    screenshots.write(name, step, Screenshots.settleFrame(frame), image)
+                  } finally {
+                    image.recycle()
                   }
-              Pair(capture, path)
-            }
+                }
+            Pair(capture, path)
           }
+      // The frames of step [step] (null: the opening screen), with their screenshots under [name].
+      fun sampler(step: Int?): ((View) -> List<FrameCapture>)? {
+        val capture = frameCapture(step) ?: return null
+        val s = sampling ?: return null
+        return { r: View ->
+          // With the window focus followed, as the settle and the action have it, so that a
+          // window that opens or closes gets its focus change while its frames are sampled.
+          sampleFrames(r, s, WindowFocus.following(clock, r), framePending, awaitIdle, capture)
+        }
+      }
       var initialFrames: List<FrameCapture> = emptyList()
       var initialSideEffects: List<Fact> = emptyList()
       var initialStateProbes: List<Fact> = emptyList()
       var initialShot: Bitmap? = null
+      val firstInterrupt = actions.firstOrNull() as? UiAction.Interrupt
       val openingThrew =
         try {
-          val openingFrames = sampler(null)?.invoke(state.root).orEmpty()
-          val initialSettled = settle(state.root)
-          initialFrames =
-            if (initialSettled && openingFrames.isNotEmpty()) {
-              movingPart(
-                openingFrames,
-                captureStateA(
-                  state.root,
-                  adapters,
-                  excluded,
-                  state.scenario.migratedRoots(),
-                  strict,
-                  extras,
-                ),
+          val openingFrames: List<FrameCapture>
+          val initialSettled: Boolean
+          if (firstInterrupt != null) {
+            val (sampled, converged) =
+              advanceForInterrupt(
+                state.root,
+                firstInterrupt.afterMs,
+                sampling,
+                WindowFocus.following(clock, state.root),
+                awaitIdle,
+                settleHeld,
+                frameCapture(null),
               )
-            } else openingFrames
+            openingFrames = sampled
+            initialSettled = converged
+            initialFrames = openingFrames
+          } else {
+            openingFrames = sampler(null)?.invoke(state.root).orEmpty()
+            initialSettled = settle(state.root)
+            initialFrames =
+              if (initialSettled && openingFrames.isNotEmpty()) {
+                movingPart(
+                  openingFrames,
+                  captureStateA(
+                    state.root,
+                    adapters,
+                    excluded,
+                    state.scenario.migratedRoots(),
+                    strict,
+                    extras,
+                  ),
+                )
+              } else openingFrames
+          }
           discard(screenshots, openingFrames.drop(initialFrames.size))
           state.traceStartMs = SystemClock.uptimeMillis()
           clock.lastTouchEndMs = state.traceStartMs - ViewConfiguration.getDoubleTapTimeout()
@@ -494,7 +510,7 @@ object TraceRunner {
           steps.add(StepCapture(action = action, resolution = TargetResolution.NOT_RUN))
           continue
         }
-        if (index > 0 && stepPeriodMs > 0L) {
+        if (index > 0 && stepPeriodMs > 0L && action !is UiAction.Interrupt) {
           val alignError =
             try {
               alignStepStart(
@@ -523,6 +539,7 @@ object TraceRunner {
             continue
           }
         }
+        val nextInterrupt = actions.getOrNull(index + 1) as? UiAction.Interrupt
         val first =
           runStep(
             state.root,
@@ -541,31 +558,40 @@ object TraceRunner {
             beforeAction = { setInfiniteAnimationsRunning(true) },
             awaitIdle = awaitIdle,
             exceptions = exceptions,
+            interruptAfterMs = nextInterrupt?.afterMs,
+            sampling = sampling,
+            captureFrame = frameCapture(index),
           )
         val before = if (index == 0) initial else steps[index - 1].settled
+        val hasInterruptInPrefix =
+          actions.subList(0, minOf(index + 2, actions.size)).any { it is UiAction.Interrupt }
         val ran =
-          tryGestureFallback(
-            first,
-            index,
-            action,
-            actions,
-            steps,
-            before,
-            state,
-            adapters,
-            clock,
-            settleHeld,
-            settle,
-            setInfiniteAnimationsRunning,
-            excluded,
-            strict,
-            extras,
-            gestureFallback,
-            screenshots,
-            awaitIdle,
-            scenarioFactory,
-            exceptions,
-          )
+          if (hasInterruptInPrefix) {
+            first
+          } else {
+            tryGestureFallback(
+              first,
+              index,
+              action,
+              actions,
+              steps,
+              before,
+              state,
+              adapters,
+              clock,
+              settleHeld,
+              settle,
+              setInfiniteAnimationsRunning,
+              excluded,
+              strict,
+              extras,
+              gestureFallback,
+              screenshots,
+              awaitIdle,
+              scenarioFactory,
+              exceptions,
+            )
+          }
         val step = recordStepScreenshots(ran, name, index, screenshots)
         steps.add(step)
         stopped = step.exception != null
@@ -675,7 +701,7 @@ object TraceRunner {
         }
         val unusedPrefixEffects = SideEffectCollector.collect(retry.sideEffectSource)
         val stepPeriodMs = extras.frames?.effectiveStepPeriodMs(extras.comparison) ?: 0L
-        if (index > 0 && stepPeriodMs > 0L) {
+        if (index > 0 && stepPeriodMs > 0L && action !is UiAction.Interrupt) {
           alignStepStart(
             retryStartMs,
             stepPeriodMs,
@@ -925,6 +951,9 @@ object TraceRunner {
     beforeAction: () -> Unit = {},
     awaitIdle: () -> Unit = {},
     exceptions: AppExceptions.Scope,
+    interruptAfterMs: Long? = null,
+    sampling: FrameSampling? = null,
+    captureFrame: ((Int, View) -> Pair<CaptureResult, String?>)? = null,
   ): StepRun {
     var result: ActionExecutionResult? = null
     var settled = false
@@ -949,10 +978,27 @@ object TraceRunner {
           stepExtras,
           awaitIdle,
         )
-      if (result.targetResolved && sample != null) frames = sample(root)
-      // A step that does not apply sent nothing; the screen as it is is its settled screen.
-      if (result.targetResolved || result.resolution == TargetResolution.NOT_APPLICABLE) {
-        settled = settle(root)
+      if (interruptAfterMs != null) {
+        if (result.targetResolved || result.resolution == TargetResolution.NOT_APPLICABLE) {
+          val (sampled, converged) =
+            advanceForInterrupt(
+              root,
+              interruptAfterMs,
+              sampling,
+              WindowFocus.following(clock, root),
+              awaitIdle,
+              settleHeld,
+              captureFrame,
+            )
+          frames = sampled
+          settled = converged
+        }
+      } else {
+        if (result.targetResolved && sample != null) frames = sample(root)
+        // A step that does not apply sent nothing; the screen as it is is its settled screen.
+        if (result.targetResolved || result.resolution == TargetResolution.NOT_APPLICABLE) {
+          settled = settle(root)
+        }
       }
       settledMs = SystemClock.uptimeMillis() - traceStartMs
     } catch (e: AppExceptions.AppException) {
@@ -1006,7 +1052,13 @@ object TraceRunner {
       for (frame in result.gestureFrames) frame.image?.recycle()
       return notRun(AppExceptions.describe(late))
     }
-    val moving = if (settledCapture != null) movingPart(frames, settledCapture) else frames
+    val moving =
+      when {
+        settledCapture == null -> frames
+        interruptAfterMs != null ->
+          if (frames.any { it.capture.state != settledCapture.state }) frames else emptyList()
+        else -> movingPart(frames, settledCapture)
+      }
     val step =
       StepCapture(
         action = action,
@@ -1078,6 +1130,60 @@ object TraceRunner {
     } finally {
       image.recycle()
     }
+
+  /**
+   * Advances [clock] for exactly [afterMs] milliseconds in frame steps (clamping the final step so
+   * the clock lands on `start + afterMs` without overshooting), optionally sampling frames at
+   * [sampling]'s interval along the way, then flushes layout and drawing at the resulting timestamp
+   * without moving the clock further ([settleHeld]).
+   */
+  private fun advanceForInterrupt(
+    root: View,
+    afterMs: Long,
+    sampling: FrameSampling?,
+    clock: TraceClock,
+    awaitIdle: () -> Unit,
+    settleHeld: (View) -> Boolean,
+    capture: ((Int, View) -> Pair<CaptureResult, String?>)?,
+  ): Pair<List<FrameCapture>, Boolean> {
+    val frames = ArrayList<FrameCapture>()
+    val idle = {
+      awaitIdle()
+      clock.idleAtCurrentTime()
+    }
+    val start = SystemClock.uptimeMillis()
+    Snapshot.sendApplyNotifications()
+    idle()
+    var next = 0L
+    var steps = 0
+    val maxSteps = (afterMs / FRAME_MS).toInt() + 4
+    while (steps <= maxSteps) {
+      val elapsed = SystemClock.uptimeMillis() - start
+      if (
+        sampling != null &&
+          capture != null &&
+          elapsed >= next &&
+          root.isAttachedToWindow &&
+          frames.size < sampling.max
+      ) {
+        ScreenSettle.drawDirtyWindows(root)
+        idle()
+        val (screen, path) = capture(frames.size, root)
+        frames.add(FrameCapture(elapsed, screen, path))
+        next += sampling.intervalMs
+        while (next <= elapsed) next += sampling.intervalMs
+      }
+      val remaining = afterMs - (SystemClock.uptimeMillis() - start)
+      if (remaining <= 0L) break
+      clock.advance(minOf(FRAME_MS, remaining))
+      ScreenSettle.drawDirtyWindows(root)
+      Snapshot.sendApplyNotifications()
+      idle()
+      steps++
+    }
+    val converged = settleHeld(root)
+    return Pair(frames, converged)
+  }
 
   /**
    * Samples the frames of the screen of [root] right after an action ([CaptureExtras.frames]):
