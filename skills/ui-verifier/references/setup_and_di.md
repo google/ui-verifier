@@ -355,14 +355,23 @@ For a dialog migration, keep the `DialogFragment` shell and return a `ComposeVie
 `onCreateView`.
 
 **Host fidelity & constrained-height / dark-theme checks:**
-- When migrating a child Fragment reused inside a `ViewPager2` or `BottomSheetDialogFragment`,
-  prefer hosting it inside its real parent host rather than only a standalone `MATCH_PARENT`
-  `FragmentActivity`. Where a standalone host is unavoidable, add `ConstrainedHeightHost.PROFILE`
-  (`phone_compact_wrap`, `screenOnly = true`) to `profiles()`, track it in `onProfileSetup`, and
-  use `ConstrainedHeightHost.install(activity, maxHeightDp = ...)` in `onLaunched` when active so
-  `AT_MOST` / `WRAP_CONTENT` sizing is verified in a single ~0.5 s static pass. The diff
-  automatically flags `Modifier.fillMaxSize()` expansion (`root height`) and unexpected
-  `Modifier.verticalScroll(...)` added when legacy had no `ScrollView` (`root scroll`).
+- **Always check embedded Fragments inside their real parent host:** When migrating a child
+  `Fragment` that the app embeds inside a `ViewPager2`, `BottomSheetDialogFragment`, or parent
+  container Fragment, verifying it *only* in a standalone `MATCH_PARENT` `FragmentActivity` can
+  produce false passes. In real-world migration work (Trail-Sense `SimpleConvertFragment` hosted in
+  `FragmentToolConvert` and `ConvertBottomSheetFragment`), standalone verification passed 100%,
+  yet on-device testing revealed two parent-child bugs caused by `ComposeView` not propagating
+  `requestLayout()` to `ViewPager2` on tab switch: (1) `ConvertBottomSheetFragment` stayed stuck at
+  Tab 0's height and clipped Tab 1 instead of expanding, and (2) `ViewPager2`'s delayed
+  `onPageSelected()` fired during the first IME `adjustResize` and called `clearFocus()` on the
+  text field. Capture inside the actual parent host (including switching into the migrated tab)
+  whenever possible, and run a quick `device_backend` / emulator smoke check when editable text
+  fields live inside a `ViewPager2` or `BottomSheet`. Where a standalone host is unavoidable, add
+  `ConstrainedHeightHost.PROFILE` (`phone_compact_wrap`, `screenOnly = true`) to `profiles()`,
+  track it in `onProfileSetup`, and use `ConstrainedHeightHost.install(activity, maxHeightDp = ...)`
+  in `onLaunched` when active so `AT_MOST` / `WRAP_CONTENT` sizing is verified in a single ~0.5 s
+  static pass. The diff automatically flags `Modifier.fillMaxSize()` expansion (`root height`) and
+  unexpected `Modifier.verticalScroll(...)` added when legacy had no `ScrollView` (`root scroll`).
 - Prefer `override fun profiles() = DisplayProfile.TWO_TIER` (full multi-step traces and
   auto-exploration on `phone_compact`; initial-screen-only checks on `phone_compact_dark`,
   `phone_tall`, and `tablet` via `screenOnly = true`) so light, dark, and size/density profiles
