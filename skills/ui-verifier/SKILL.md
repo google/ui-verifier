@@ -121,6 +121,7 @@ Key rules:
 - `seed()`, `launchIntent()`, `onLaunched()`, `awaitIdle()`, `migrationTargets()`, and `stateProbe()` run on the Robolectric main thread; **one `Application` and one seam instance serve every launch**, so `seed()` must reset all state.
 - `awaitIdle()` waits only for off-main-thread work (DB executors, IO dispatchers, Glide/Coil) and must **never** advance any clock.
 - `UiTarget` names elements only by what a user perceives (`text`, `contentDescription`, `hint`, `scrollable`, `index`, `within`, `link`) — never resource ids or `testTag`.
+- **Fragment host fidelity:** If a migrated `Fragment` lives inside a `ViewPager2`, `BottomSheetDialogFragment`, or other parent container in the real app, do **not** verify it only in a standalone `FragmentActivity`. Standalone capture can pass while hiding parent-child lifecycle bugs (as seen in the Trail-Sense `SimpleConvertFragment` migration: `BottomSheet` failing to expand on tab switch and `ViewPager2` clearing `TextField` focus on first IME resize). Capture inside the real parent host (and use `DisplayProfile.TWO_TIER` for light + dark coverage; see [`references/setup_and_di.md`](references/setup_and_di.md)).
 - For Room/MockWebServer, `PendingWork`, Glide/Coil, `UiAction`, and `InputCase`, see [`references/seam_and_traces.md`](references/seam_and_traces.md).
 
 ---
