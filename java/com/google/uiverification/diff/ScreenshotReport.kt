@@ -51,10 +51,32 @@ import kotlin.math.roundToInt
  */
 object ScreenshotReport {
 
+  /** How [html] displays the capture directory paths in the page header. */
+  enum class PathDisplay(val cliName: String) {
+    /** Shows the full paths of both capture directories as passed in. */
+    ABSOLUTE("absolute"),
+    /** Shows both capture directories relative to the HTML page's parent directory. */
+    RELATIVE("relative"),
+    /** Omits capture directory paths from the HTML header (useful for external sharing). */
+    HIDE("hide");
+
+    companion object {
+      fun parse(value: String): PathDisplay? {
+        val normalized = value.trim().lowercase()
+        for (mode in entries) {
+          if (mode.cliName == normalized) return mode
+        }
+        return null
+      }
+    }
+  }
+
   /**
    * Returns the page for [report], the diff of [legacy] (read from [legacyDir]) and [migrated]
    * (read from [migratedDir]), to be written to [page]. [labels] name the two sides on the page:
    * `legacy` and `migrated` for a migration, for example `before` and `after` for a regression.
+   * [pathDisplay] controls whether the capture directory paths appear as relative paths (default),
+   * full paths, or are hidden in the page header.
    */
   fun html(
     report: EquivalenceReport,
@@ -64,6 +86,7 @@ object ScreenshotReport {
     migratedDir: File,
     page: File,
     labels: Pair<String, String> = Pair("legacy", "migrated"),
+    pathDisplay: PathDisplay = PathDisplay.RELATIVE,
   ): String = buildString {
     val (left, right) = Pair(escape(labels.first), escape(labels.second))
     val base = page.absoluteFile.parentFile ?: File(".").absoluteFile
@@ -78,9 +101,19 @@ object ScreenshotReport {
     append("<span class=\"badge ${report.gateVerdict.name}\">migration gate: ")
     append("${escape(ReportText.gateVerdict(report.gateVerdict))}</span>")
     append("</div>\n")
-    append("<div class=\"meta muted\">$left: ${escape(legacyDir.path)}")
-    append(" &nbsp; $right: ${escape(migratedDir.path)}")
-    append("</div>\n")
+    when (pathDisplay) {
+      PathDisplay.ABSOLUTE -> {
+        append("<div class=\"meta muted\">$left: ${escape(legacyDir.path)}")
+        append(" &nbsp; $right: ${escape(migratedDir.path)}")
+        append("</div>\n")
+      }
+      PathDisplay.RELATIVE -> {
+        append("<div class=\"meta muted\">$left: ${escape(relative(base, legacyDir))}")
+        append(" &nbsp; $right: ${escape(relative(base, migratedDir))}")
+        append("</div>\n")
+      }
+      PathDisplay.HIDE -> Unit
+    }
     append("<nav>")
     for (profile in legacy.keys) {
       append("<a href=\"#${anchor(profile.name)}\">${escape(profile.name)}")

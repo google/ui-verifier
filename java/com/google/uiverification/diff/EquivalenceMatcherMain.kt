@@ -33,6 +33,7 @@ import kotlinx.serialization.json.buildJsonObject
  *     [--accessibility <mode>] [--test-selectors <mode>] [--report-file <file>]
  *     [--coverage-json <file>] [--hide-ungraded] [--html <file>]
  *     [--held <mode>] [--frames <mode>] [--html-labels <left>,<right>]
+ *     [--html-paths <absolute|relative|hide>]
  * ```
  *
  * `--legacy <dir>` and `--migrated <dir>` are also accepted as aliases for `--reference <dir>` and
@@ -69,7 +70,7 @@ object EquivalenceMatcherMain {
       " [--accessibility <mode>] [--test-selectors <mode>]" +
       " [--report-file <file>] [--coverage-json <file>] [--hide-ungraded] [--html <file>]" +
       " [--held <mode>] [--frames <mode>]" +
-      " [--html-labels <left>,<right>]"
+      " [--html-labels <left>,<right>] [--html-paths <absolute|relative|hide>]"
 
   /** Command-line entry point that exits the process with [run]'s exit code. */
   @JvmStatic
@@ -104,6 +105,7 @@ object EquivalenceMatcherMain {
     var framesArg: String? = null
     var html: String? = null
     var explicitHtmlLabels: Pair<String, String>? = null
+    var htmlPaths: ScreenshotReport.PathDisplay = ScreenshotReport.PathDisplay.RELATIVE
     var index = 0
     while (index < args.size) {
       when (args[index]) {
@@ -160,6 +162,24 @@ object EquivalenceMatcherMain {
           }
           explicitHtmlLabels = Pair(parts[0], parts[1])
         }
+        "--html-paths" -> {
+          val raw =
+            args.getOrNull(++index)
+              ?: return usage(
+                err,
+                programName,
+                usageLine,
+                "--html-paths needs absolute, relative, or hide",
+              )
+          htmlPaths =
+            ScreenshotReport.PathDisplay.parse(raw)
+              ?: return usage(
+                err,
+                programName,
+                usageLine,
+                "--html-paths must be absolute, relative, or hide: '$raw'",
+              )
+        }
         else -> return usage(err, programName, usageLine, "unknown argument '${args[index]}'")
       }
       index++
@@ -212,7 +232,17 @@ object EquivalenceMatcherMain {
         return fileError(err, programName, e)
       }
     try {
-      writeOutputs(report, reference, candidate, reportFile, html, htmlLabels, coverageJson, out)
+      writeOutputs(
+        report,
+        reference,
+        candidate,
+        reportFile,
+        html,
+        htmlLabels,
+        htmlPaths,
+        coverageJson,
+        out,
+      )
     } catch (e: Exception) {
       return fileError(err, programName, e)
     }
@@ -235,6 +265,7 @@ object EquivalenceMatcherMain {
     reportFile: String?,
     html: String?,
     htmlLabels: Pair<String, String>?,
+    htmlPaths: ScreenshotReport.PathDisplay,
     coverageJson: String?,
     out: PrintStream,
   ) {
@@ -267,6 +298,7 @@ object EquivalenceMatcherMain {
           File(candidate),
           page,
           resolvedLabels,
+          htmlPaths,
         )
       )
     }

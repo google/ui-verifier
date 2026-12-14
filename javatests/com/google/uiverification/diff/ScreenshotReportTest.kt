@@ -49,7 +49,8 @@ import org.junit.runners.JUnit4
 
 /**
  * Checks [ScreenshotReport]: traces that share their first actions are one tree, each node shows
- * both sides' screenshots by their path relative to the page, and `equivalence_matcher --html` writes it.
+ * both sides' screenshots by their path relative to the page, and `equivalence_matcher --html`
+ * writes it.
  */
 @RunWith(JUnit4::class)
 class ScreenshotReportTest {
@@ -189,7 +190,8 @@ class ScreenshotReportTest {
     val migrated = mapOf(PROFILE to ProfileCaptures(capture(), listOf(withFrames(after))))
 
     val report = EquivalenceMatcher.match(legacy, migrated, DiffConfig())
-    val strict = EquivalenceMatcher.match(legacy, migrated, DiffConfig(frames = DiffConfig.Mode.STRICT))
+    val strict =
+      EquivalenceMatcher.match(legacy, migrated, DiffConfig(frames = DiffConfig.Mode.STRICT))
     val off = EquivalenceMatcher.match(legacy, migrated, DiffConfig(frames = DiffConfig.Mode.OFF))
 
     assertThat(report.motion.getValue(PROFILE).single().firstDifference).isNotNull()
@@ -311,6 +313,94 @@ class ScreenshotReportTest {
     assertThat(html).contains("none is taken of the screen as it opens")
     assertThat(html).contains(ScreenshotReport.escape(ReportText.summary(screen)))
     assertThat(html).doesNotContain("the trace did not run on this side")
+  }
+
+  @Test
+  fun htmlPathDisplayDefaultsToRelativeAndSupportsAbsoluteAndHide() {
+    val legacy = write("legacy", side())
+    val migrated = write("migrated", side())
+    val report = EquivalenceMatcher.match(legacy, migrated)
+    val legacyCaptures = CaptureFiles.read(legacy)
+    val migratedCaptures = CaptureFiles.read(migrated)
+    val page = File(dir, "page.html")
+
+    val defaultHtml =
+      ScreenshotReport.html(report, legacyCaptures, migratedCaptures, legacy, migrated, page)
+    assertThat(defaultHtml).contains("legacy: legacy &nbsp; migrated: migrated")
+    assertThat(defaultHtml).doesNotContain(legacy.path)
+    assertThat(defaultHtml).doesNotContain(migrated.path)
+
+    val absoluteHtml =
+      ScreenshotReport.html(
+        report,
+        legacyCaptures,
+        migratedCaptures,
+        legacy,
+        migrated,
+        page,
+        pathDisplay = ScreenshotReport.PathDisplay.ABSOLUTE,
+      )
+    assertThat(absoluteHtml).contains("legacy: ${legacy.path}")
+    assertThat(absoluteHtml).contains("migrated: ${migrated.path}")
+
+    val hiddenHtml =
+      ScreenshotReport.html(
+        report,
+        legacyCaptures,
+        migratedCaptures,
+        legacy,
+        migrated,
+        page,
+        pathDisplay = ScreenshotReport.PathDisplay.HIDE,
+      )
+    assertThat(hiddenHtml).doesNotContain("<div class=\"meta muted\">")
+    assertThat(hiddenHtml).doesNotContain(legacy.path)
+    assertThat(hiddenHtml).doesNotContain(migrated.path)
+  }
+
+  @Test
+  fun cliHtmlPathsFlagParsesModesAndRejectsInvalidValues() {
+    val legacy = write("legacy", side())
+    val migrated = write("migrated", side())
+    val page = File(dir, "cli_page.html")
+    val out = java.io.ByteArrayOutputStream()
+    val err = java.io.ByteArrayOutputStream()
+
+    val hideExit =
+      EquivalenceMatcherMain.run(
+        arrayOf(
+          "--reference",
+          legacy.path,
+          "--candidate",
+          migrated.path,
+          "--html",
+          page.path,
+          "--html-paths",
+          "hide",
+        ),
+        java.io.PrintStream(out),
+        java.io.PrintStream(err),
+      )
+    assertThat(hideExit).isNotEqualTo(EquivalenceMatcherMain.EXIT_USAGE)
+    assertThat(page.readText()).doesNotContain("<div class=\"meta muted\">")
+    assertThat(page.readText()).doesNotContain(legacy.path)
+
+    val badExit =
+      EquivalenceMatcherMain.run(
+        arrayOf(
+          "--reference",
+          legacy.path,
+          "--candidate",
+          migrated.path,
+          "--html",
+          page.path,
+          "--html-paths",
+          "bogus",
+        ),
+        java.io.PrintStream(out),
+        java.io.PrintStream(err),
+      )
+    assertThat(badExit).isEqualTo(EquivalenceMatcherMain.EXIT_USAGE)
   }
 
   private fun occurrences(text: String, part: String): Int =

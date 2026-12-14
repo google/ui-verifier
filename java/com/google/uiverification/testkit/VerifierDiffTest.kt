@@ -86,6 +86,20 @@ abstract class VerifierDiffTest {
     System.getProperty(HTML_FILE_PROPERTY)?.takeIf { it.isNotEmpty() }?.let(::File)
 
   /**
+   * How capture directory paths appear in the HTML report header (`absolute`, `relative`, or
+   * `hide`): the system property [HTML_PATHS_PROPERTY], defaulting to
+   * [ScreenshotReport.PathDisplay.RELATIVE].
+   */
+  open fun htmlPaths(): ScreenshotReport.PathDisplay {
+    val raw =
+      System.getProperty(HTML_PATHS_PROPERTY)?.takeIf { it.isNotEmpty() }
+        ?: return ScreenshotReport.PathDisplay.RELATIVE
+    return requireNotNull(ScreenshotReport.PathDisplay.parse(raw)) {
+      "$HTML_PATHS_PROPERTY must be absolute, relative, or hide: '$raw'"
+    }
+  }
+
+  /**
    * Compares the two directories, prints the report ([EquivalenceMatcher.summary]: the compact
    * summary, then the full report), writes it to [reportFile] and the screenshot page to [htmlFile]
    * when they are set, and returns it.
@@ -120,6 +134,7 @@ abstract class VerifierDiffTest {
           migrated,
           page,
           labels,
+          htmlPaths(),
         )
       )
       logger.info("screenshot page: ${page.path}")
@@ -159,5 +174,6 @@ abstract class VerifierDiffTest {
 
     /** The system property that names an HTML file for the screenshots of both sides. */
     const val HTML_FILE_PROPERTY = "ui_verification.html_file"
+    const val HTML_PATHS_PROPERTY = "ui_verification.html_paths"
   }
 }
