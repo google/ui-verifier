@@ -42,6 +42,11 @@ package com.google.uiverification.aspect
  * @property indeterminate whether a checkable element is in the tri-state indeterminate state
  *   (Compose `ToggleableState.Indeterminate`), distinct from both `checked = true` and `checked =
  *   false`.
+ * @property inputConstraint character-level input restriction declared by a legacy View field's
+ *   `InputType` (`AccessibilityNodeInfo.getInputType()`), or `null` for unconstrained text fields
+ *   and non-editable elements. Exploration uses it to synthesize invalid/boundary inputs that
+ *   exercise character filtering (`EditValueDictionary.constraintValues`); the diff does not
+ *   compare it here.
  */
 data class AffordanceAspect(
   override val nodeId: NodeId,
@@ -53,6 +58,7 @@ data class AffordanceAspect(
   val focused: Boolean = false,
   val password: Boolean = false,
   val indeterminate: Boolean = false,
+  val inputConstraint: InputConstraint? = null,
 ) : Aspect {
   override fun moved(dx: Float, dy: Float): AffordanceAspect = copy(bounds = bounds.moved(dx, dy))
 
@@ -62,5 +68,23 @@ data class AffordanceAspect(
     LONG_CLICK,
     SCROLL,
     EDIT,
+  }
+
+  /** Character-level input restriction declared on an editable field via Android `InputType`. */
+  enum class InputConstraint {
+    /** Unsigned integer (`TYPE_CLASS_NUMBER`). */
+    NUMBER,
+
+    /** Signed integer (`TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_SIGNED`). */
+    NUMBER_SIGNED,
+
+    /** Unsigned decimal (`TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_DECIMAL`). */
+    NUMBER_DECIMAL,
+
+    /** Signed decimal (`TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_SIGNED | TYPE_NUMBER_FLAG_DECIMAL`). */
+    NUMBER_SIGNED_DECIMAL,
+
+    /** Phone number (`TYPE_CLASS_PHONE`). */
+    PHONE,
   }
 }

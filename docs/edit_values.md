@@ -34,7 +34,30 @@ class MyLoginSeam : VerifierSeam() {
 Which values a field gets:
 
 *   In the first explored state (in exploration order) where the field appears:
-    every dictionary value, then every seam value.
+    every dictionary value, every seam value, and—when the legacy field declares
+    a character-restricting Android `InputType` (`AffordanceAspect.inputConstraint`,
+    read from public `AccessibilityNodeInfo.getInputType()`)—concise
+    invalid/boundary constraint probes from `EditValueDictionary.constraintValues`:
+
+    | `InputConstraint` | Legacy `InputType` flags | Constraint probes |
+    | :-- | :-- | :-- |
+    | `NUMBER` | `TYPE_CLASS_NUMBER` | `"-1.5a"` |
+    | `NUMBER_SIGNED` | `TYPE_CLASS_NUMBER \| TYPE_NUMBER_FLAG_SIGNED` | `"--5"`, `"1-5.a"` |
+    | `NUMBER_DECIMAL` | `TYPE_CLASS_NUMBER \| TYPE_NUMBER_FLAG_DECIMAL` | `"1..5"`, `"-1,5a"` |
+    | `NUMBER_SIGNED_DECIMAL` | `TYPE_CLASS_NUMBER \| TYPE_NUMBER_FLAG_SIGNED \| TYPE_NUMBER_FLAG_DECIMAL` | `"a1,5..2"`, `"1-5"`, `"--5"` |
+    | `PHONE` | `TYPE_CLASS_PHONE` | `"z15"` |
+
+    `TYPE_NUMBER_VARIATION_PASSWORD` (numeric PIN fields) is excluded so
+    password masking stays on the `ACTION_SET_TEXT` path, and
+    `TYPE_CLASS_DATETIME` is out of scope. Constraint probes are kept as
+    end-of-trace leaf edges (`reason = "input constraint probe"`)
+    even when the legacy `EditText`'s `KeyListener` filters them to the same
+    abstract fill state as another value, without expanding the exploration
+    frontier or running deferred commit checks. On constrained legacy `TextView`
+    fields, `ActionExecutor` applies `SetText` via `editableText.replace(...)`
+    so `DigitsKeyListener` / `DialerKeyListener` filters run as they do for an
+    IME commit, catching unfiltered or naively filtered Compose fields
+    automatically without manual `inputCases()`.
 *   In every later state: `empty`, `valid`, and every seam value, kept only if
     the app answers them beyond the field's own text (see "Later states").
 

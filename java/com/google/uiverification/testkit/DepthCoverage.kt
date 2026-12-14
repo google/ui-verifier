@@ -319,7 +319,7 @@ object DepthCoverage {
   fun stateDepths(exploration: ExplorationResult): Map<String, Int> {
     val out = LinkedHashMap<String, MutableList<String>>()
     for (e in exploration.edges) {
-      if (e.src in exploration.states && e.dst in exploration.states) {
+      if (e.src in exploration.states && e.dst in exploration.states && !e.endsTrace) {
         val list = out.getOrPut(e.src) { mutableListOf() }
         list.add(e.dst)
       }
@@ -418,7 +418,7 @@ object DepthCoverage {
       val list = outEdges.getOrPut(e.src) { mutableListOf() }
       list.add(i)
     }
-    fun walks(i: Int) = all[i].dst in states
+    fun walks(i: Int) = all[i].dst in states && !all[i].endsTrace
     fun isScrollLoop(i: Int) = all[i].dst == all[i].src && isScroll(all[i].action)
 
     val takenPairs = LinkedHashSet<DepthPair>()
