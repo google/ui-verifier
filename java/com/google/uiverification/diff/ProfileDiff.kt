@@ -58,7 +58,7 @@ object ProfileDiff {
       val existing = canonicalByKey[key]
       if (existing == null) {
         canonicalByKey[key] = profile
-      } else if (existing.screenOnly != profile.screenOnly) {
+      } else if (existing != profile) {
         canonicalByKey[key] = key
       }
     }

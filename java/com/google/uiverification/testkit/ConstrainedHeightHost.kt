@@ -49,12 +49,45 @@ object ConstrainedHeightHost {
    * sizing (such as a `BottomSheetDialogFragment` or embedded card) without running full traces.
    *
    * Add to [VerifierSeam.profiles] (for example `DisplayProfile.TWO_TIER +
-   * ConstrainedHeightHost.PROFILE`), track `profile.name == ConstrainedHeightHost.PROFILE.name` in
+   * ConstrainedHeightHost.PROFILE`), track [isConstrainedProfile] in
    * [VerifierSeam.onProfileSetup], and install [ConstrainedHeightHost.install] in
    * [VerifierSeam.onLaunched] when active.
    */
   val PROFILE: DisplayProfile =
     DisplayProfile("phone_compact_wrap", 360, 640, "xhdpi", screenOnly = true)
+
+  /**
+   * Low-overhead interactive [DisplayProfile] (`popupTracesOnly = true`) for screens hosted inside
+   * a bottom sheet (`Gravity.BOTTOM`, where the host starts at `y > 0` in window coordinates) that
+   * open popups, dropdowns, or dialogs.
+   *
+   * When paired with `DisplayProfile.TWO_TIER` (for example `DisplayProfile.TWO_TIER +
+   * ConstrainedHeightHost.POPUP_PROFILE`), it verifies the constrained-height opening screen and
+   * replays only hand-written traces plus explored traces that opened a secondary window
+   * (`windows.size > 1`), catching popup height collapse bugs caused by mixing local `ComposeView`
+   * height with window coordinates (`rootView.height - anchorTopPx`) without replaying every trace.
+   */
+  val POPUP_PROFILE: DisplayProfile =
+    DisplayProfile("phone_compact_wrap_popups", 360, 640, "xhdpi", popupTracesOnly = true)
+
+  /**
+   * Full interactive [DisplayProfile] (`screenOnly = false`) for verifying all hand-written and
+   * auto traces under a constrained-height host (`Gravity.BOTTOM`, `y > 0`).
+   *
+   * When paired after `DisplayProfile.PHONE_COMPACT`, it reuses `PHONE_COMPACT`'s explored traces
+   * without re-running exploration.
+   */
+  val INTERACTIVE_PROFILE: DisplayProfile =
+    DisplayProfile("phone_compact_wrap_interactive", 360, 640, "xhdpi", screenOnly = false)
+
+  /**
+   * Returns `true` when [profile] is one of [ConstrainedHeightHost]'s built-in profiles
+   * ([PROFILE], [POPUP_PROFILE], or [INTERACTIVE_PROFILE]).
+   */
+  fun isConstrainedProfile(profile: DisplayProfile): Boolean =
+    profile.name == PROFILE.name ||
+      profile.name == POPUP_PROFILE.name ||
+      profile.name == INTERACTIVE_PROFILE.name
 
   /**
    * Installs a full-screen outer container on [activity] holding an inner [FrameLayout] whose

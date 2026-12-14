@@ -200,7 +200,7 @@ object FrameDiff {
     for ((profile, l) in legacy) {
       val key = profile.displayKey()
       val (migratedProfile, m) = migratedByKey[key] ?: continue
-      val canonical = if (profile.screenOnly == migratedProfile.screenOnly) profile else key
+      val canonical = if (profile == migratedProfile) profile else key
       val steps = diff(l.traces, m.traces, config)
       if (steps.isNotEmpty()) result[canonical] = steps
     }

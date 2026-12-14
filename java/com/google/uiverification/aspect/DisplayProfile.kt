@@ -41,6 +41,10 @@ package com.google.uiverification.aspect
  * @property night whether night mode is on (`Configuration.uiMode`), part of [qualifiers].
  * @property screenOnly whether this profile captures only the opening screen without running
  *   interaction traces or auto-exploration (Tier 2 in [TWO_TIER]). Defaults to `false`.
+ * @property popupTracesOnly whether this profile replays only hand-written traces plus explored
+ *   auto traces that open a secondary window (popup, dropdown, or dialog), keeping runtime low on
+ *   secondary host profiles such as `ConstrainedHeightHost.POPUP_PROFILE`. Mutually exclusive with
+ *   [screenOnly]. Defaults to `false`.
  */
 data class DisplayProfile(
   val name: String,
@@ -51,6 +55,7 @@ data class DisplayProfile(
   val layoutDirection: CaptureConditions.LayoutDirection = CaptureConditions.LayoutDirection.LTR,
   val night: Boolean = false,
   val screenOnly: Boolean = false,
+  val popupTracesOnly: Boolean = false,
 ) {
   init {
     require(NAME.matches(name)) { "A profile name must be lower case letters, digits, or _: $name" }
@@ -60,6 +65,9 @@ data class DisplayProfile(
     require(densityQualifier in DENSITIES) { "Unknown density qualifier: $densityQualifier" }
     require(fontScale.isFinite() && fontScale > 0f) {
       "The font scale must be positive: $fontScale"
+    }
+    require(!(screenOnly && popupTracesOnly)) {
+      "A profile cannot set both screenOnly and popupTracesOnly: $name"
     }
   }
 
@@ -87,10 +95,11 @@ data class DisplayProfile(
     get() = if (fontScale == 1f) qualifiers else "$qualifiers at font scale $fontScale"
 
   /**
-   * This profile's display identity without execution-tier flags ([screenOnly]), used to pair
-   * captures of the same display across sides or shards even when one ran screen-only.
+   * This profile's display identity without execution-tier flags ([screenOnly], [popupTracesOnly]),
+   * used to pair captures of the same display across sides or shards even when one ran screen-only.
    */
-  internal fun displayKey(): DisplayProfile = if (screenOnly) copy(screenOnly = false) else this
+  internal fun displayKey(): DisplayProfile =
+    if (screenOnly || popupTracesOnly) copy(screenOnly = false, popupTracesOnly = false) else this
 
   /**
    * Whether [capture] was taken under this profile: the same screen size, density, font scale,

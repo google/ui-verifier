@@ -159,12 +159,25 @@ internal class ParallelExplore(
   }
 
   /** Marks that shard 0 has written the profile's files, for the other shards to read them. */
-  fun writeDone(phase: String) {
-    writeAtomic(File(dir, "${phase}_done.json"), buildJsonObject { put("token", token) }.toString())
+  fun writeDone(phase: String, popupTraceNames: Set<String> = emptySet()) {
+    val payload = buildJsonObject {
+      put("token", token)
+      if (popupTraceNames.isNotEmpty()) {
+        put("popupTraceNames", JsonArray(popupTraceNames.map(::JsonPrimitive)))
+      }
+    }
+    writeAtomic(File(dir, "${phase}_done.json"), payload.toString())
   }
 
-  fun awaitDone(phase: String) {
-    val unused = await(File(dir, "${phase}_done.json"))
+  /**
+   * Waits for shard 0 to mark [phase] done and returns any `popupTraceNames` recorded by shard 0.
+   */
+  fun awaitDone(phase: String): Set<String> {
+    val o = await(File(dir, "${phase}_done.json"))
+    val out = LinkedHashSet<String>()
+    val arr = o["popupTraceNames"]?.jsonArray ?: return out
+    for (el in arr) out.add(el.jsonPrimitive.content)
+    return out
   }
 
   /** Marks that this shard failed with [e], so that the others stop waiting for it. */

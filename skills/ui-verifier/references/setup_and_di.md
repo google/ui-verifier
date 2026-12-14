@@ -368,9 +368,15 @@ For a dialog migration, keep the `DialogFragment` shell and return a `ComposeVie
   whenever possible, and run a quick `device_backend` / emulator smoke check when editable text
   fields live inside a `ViewPager2` or `BottomSheet`. Where a standalone host is unavoidable, add
   `ConstrainedHeightHost.PROFILE` (`phone_compact_wrap`, `screenOnly = true`) to `profiles()`,
-  track it in `onProfileSetup`, and use `ConstrainedHeightHost.install(activity, maxHeightDp = ...)`
-  in `onLaunched` when active so `AT_MOST` / `WRAP_CONTENT` sizing is verified in a single ~0.5 s
-  static pass. The diff automatically flags `Modifier.fillMaxSize()` expansion (`root height`) and
+  track `ConstrainedHeightHost.isConstrainedProfile(profile)` in `onProfileSetup`, and use
+  `ConstrainedHeightHost.install(activity, maxHeightDp = ...)` in `onLaunched` when active so
+  `AT_MOST` / `WRAP_CONTENT` sizing is verified in a single ~0.5 s static pass. When the
+  constrained screen contains dropdowns, popups, or dialogs, use
+  `ConstrainedHeightHost.POPUP_PROFILE` (`phone_compact_wrap_popups`, `popupTracesOnly = true`)
+  instead (or `ConstrainedHeightHost.INTERACTIVE_PROFILE` for all traces): it selectively replays
+  only secondary-window traces under `Gravity.BOTTOM` (`y > 0`), catching popup collapse bugs
+  (`rootView.height - anchorTopPx` -> `0.dp` in a bottom sheet) that full-screen `y = 0` hides.
+  The diff automatically flags `Modifier.fillMaxSize()` expansion (`root height`) and
   unexpected `Modifier.verticalScroll(...)` added when legacy had no `ScrollView` (`root scroll`).
 - Prefer `override fun profiles() = DisplayProfile.TWO_TIER` (full multi-step traces and
   auto-exploration on `phone_compact`; initial-screen-only checks on `phone_compact_dark`,

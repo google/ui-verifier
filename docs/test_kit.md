@@ -82,9 +82,19 @@ class ArticleSeam : VerifierSeam() {
     and custom app themes without multiplying trace execution time. For
     fragments reused inside a `BottomSheetDialogFragment` or `ViewPager2`, add
     `ConstrainedHeightHost.PROFILE` (`phone_compact_wrap`, `screenOnly = true`)
-    and install `ConstrainedHeightHost.install(...)` in `onLaunched` when that
-    profile is active to check `AT_MOST` / `WRAP_CONTENT` sizing (`root height`
-    and `root scroll`) in a single static pass.
+    and install `ConstrainedHeightHost.install(...)` in `onLaunched` when
+    `ConstrainedHeightHost.isConstrainedProfile(profile)` is active to check
+    `AT_MOST` / `WRAP_CONTENT` sizing (`root height` and `root scroll`) in a
+    single static pass. When the constrained screen also opens popups,
+    dropdowns, or dialogs, use `ConstrainedHeightHost.POPUP_PROFILE`
+    (`phone_compact_wrap_popups`, `popupTracesOnly = true`) instead so only
+    hand-written traces plus explored traces that open a secondary window
+    (`windows.size > 1`) replay under `Gravity.BOTTOM` (`y > 0` in window
+    coordinates)—catching popup height-collapse bugs caused by mixing local
+    `ComposeView` height with window coordinates (`rootView.height -
+    anchorTopPx`) without replaying every trace. Use
+    `ConstrainedHeightHost.INTERACTIVE_PROFILE` (`phone_compact_wrap_interactive`)
+    to replay the full trace suite under the constrained host.
 *   `adapters()`: capture adapters of libraries, by default
     `MaterialAdapters.ALL`.
 *   `timeZone()` and `locale()`: the default time zone and the locale of the

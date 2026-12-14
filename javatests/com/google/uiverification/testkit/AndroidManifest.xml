@@ -70,5 +70,9 @@
         android:name=".NumericFieldFixtureActivity"
         android:exported="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    <activity
+        android:name=".ConstrainedPopupFixtureActivity"
+        android:exported="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar" />
   </application>
 </manifest>
