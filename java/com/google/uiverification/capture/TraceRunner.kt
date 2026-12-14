@@ -360,11 +360,13 @@ object TraceRunner {
     scenarioFactory: () -> TraceScenario,
     exceptions: AppExceptions.Scope,
   ): TraceCapture {
-    // When motion frame sampling opts into infinite Compose animations, allow them to advance
-    // (`running = true`) from launch and from each action until settling begins, then pause them
-    // (`running = false`) inside `settle` so bounded settling terminates.
+    // When motion frame sampling opts into infinite Compose animations or a fixed settle duration
+    // is requested, control `runInfiniteAnimations` symmetrically before opening and settling so
+    // caller clock state (`mainClock.autoAdvance`) never skews `before` vs `after`.
     val runInfinite =
-      if (extras.frames?.infiniteAnimations == true) clock.runInfiniteAnimations else null
+      if (extras.frames?.infiniteAnimations == true || extras.settleDurationMs != null) {
+        clock.runInfiniteAnimations
+      } else null
     val setInfiniteAnimationsRunning: (Boolean) -> Unit = { running ->
       runInfinite?.invoke(running)
     }
@@ -372,6 +374,7 @@ object TraceRunner {
       val focusedClock = WindowFocus.following(clock, root)
       val fixedDuration = extras.settleDurationMs
       if (fixedDuration != null) {
+        setInfiniteAnimationsRunning(true)
         AppExceptions.app {
           ScreenSettle.settleForDuration(
             root = root,
@@ -388,6 +391,7 @@ object TraceRunner {
         AppExceptions.app { settleBounded(root, focusedClock, framePending, awaitIdle) }
       }
     }
+    setInfiniteAnimationsRunning(extras.settleDurationMs != null)
     val probedOpening =
       probeOpeningScreen(
         adapters,
