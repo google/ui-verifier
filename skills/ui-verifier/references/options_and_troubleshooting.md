@@ -328,3 +328,48 @@ tasks.register('uiVerifierReport', JavaExec) {
 - No per-trace filter property: speed up with `DisplayProfile.TWO_TIER` (or `screenOnly = true`
   on secondary profiles), profile subsets (`-Dui_verification.profiles=phone_compact`), sharding,
   or hand traces.
+
+---
+
+## 11. Optional emulator smoke check (graceful fallback)
+
+When migrating screens with editable fields inside `ViewPager2` / `BottomSheetDialogFragment`,
+popups, or complex configuration changes, run an optional on-device/emulator smoke check to verify
+real IME focus, dark mode, 2.0× font scale, rotation, and zero crashes (`logcat -b crash`). Resolve
+`adb` from `$ANDROID_HOME`, `$ANDROID_SDK_ROOT`, or `PATH`, and **skip gracefully** when no Android
+SDK or running emulator/device is available:
+
+```bash
+ADB="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/adb}"
+[ -x "$ADB" ] || ADB="${ANDROID_SDK_ROOT:+$ANDROID_SDK_ROOT/platform-tools/adb}"
+[ -x "$ADB" ] || ADB="$(command -v adb 2>/dev/null || true)"
+
+SERIAL="${ANDROID_SERIAL:-}"
+if [ -n "$ADB" ] && [ -z "$SERIAL" ]; then
+    SERIAL="$("$ADB" devices | awk 'NR>1 && $2=="device" { print $1; exit }')"
+fi
+
+if [ -z "$ADB" ] || [ -z "$SERIAL" ]; then
+    echo "emulator smoke check skipped: no adb/device"
+    exit 0
+fi
+
+# Clear crash buffer, launch migrated screen, toggle dark mode / font scale / rotation, then restore:
+"$ADB" -s "$SERIAL" logcat -b crash -c
+trap '"$ADB" -s "$SERIAL" shell cmd uimode night no >/dev/null 2>&1; "$ADB" -s "$SERIAL" shell settings put system font_scale 1.0 >/dev/null 2>&1; "$ADB" -s "$SERIAL" shell settings put system user_rotation 0 >/dev/null 2>&1; "$ADB" -s "$SERIAL" shell settings put system accelerometer_rotation 1 >/dev/null 2>&1' EXIT
+
+# "$ADB" -s "$SERIAL" shell am start -n <pkg>/<activity>
+"$ADB" -s "$SERIAL" shell cmd uimode night yes
+"$ADB" -s "$SERIAL" shell settings put system font_scale 2.0
+"$ADB" -s "$SERIAL" shell settings put system accelerometer_rotation 0
+"$ADB" -s "$SERIAL" shell settings put system user_rotation 1
+sleep 1
+"$ADB" -s "$SERIAL" shell settings put system user_rotation 0
+
+CRASHES="$("$ADB" -s "$SERIAL" logcat -b crash -d)"
+if echo "$CRASHES" | grep -qE "FATAL EXCEPTION|Fatal signal"; then
+    echo "$CRASHES"
+    exit 1
+fi
+echo "emulator smoke check passed"
+```

@@ -44,7 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -184,6 +186,150 @@ class RootBackgroundAndHostEndToEndTest {
     assertThat(legacy.conditions.night).isTrue()
     assertThat(Diff.diff(legacy, migratedTransparent).developerVerdict).isEqualTo(Verdict.MATCHED)
     assertThat(Diff.diff(legacy, migratedOpaque).developerVerdict).isEqualTo(Verdict.UNMATCHED)
+  }
+
+  @Test
+  fun phoneLargeFont_matchesSmallAndLargeSpText_andCatchesLargeFontOnlyMutants() {
+    fun buildLegacy(context: Context): View {
+      val widthPx = (180 * context.resources.displayMetrics.density).toInt()
+      return LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(
+          TextView(context).apply {
+            text = "Body 14sp"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(AndroidColor.BLACK)
+            includeFontPadding = false
+          },
+          LinearLayout.LayoutParams(widthPx, WRAP_CONTENT),
+        )
+        addView(
+          TextView(context).apply {
+            text = "Convert Units"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            setTextColor(AndroidColor.BLACK)
+            includeFontPadding = false
+          },
+          LinearLayout.LayoutParams(widthPx, WRAP_CONTENT),
+        )
+      }
+    }
+
+    fun captureView(): CaptureResult {
+      val controller = Robolectric.buildActivity(ComponentActivity::class.java)
+      val activity = controller.setup().get()
+      try {
+        val root = FrameLayout(activity)
+        root.addView(buildLegacy(activity), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        activity.setContentView(root)
+        return captureScreen(root, migratedRoots = emptyList())
+      } finally {
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+      }
+    }
+
+    fun captureCompose(content: @Composable () -> Unit): CaptureResult {
+      val controller = Robolectric.buildActivity(ComponentActivity::class.java)
+      val activity = controller.setup().get()
+      try {
+        val compose = ComposeView(activity).apply { setContent(content) }
+        activity.setContentView(compose)
+        return captureScreen(compose, migratedRoots = emptyList())
+      } finally {
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+      }
+    }
+
+    val equivalentCompose: @Composable () -> Unit = {
+      Column(Modifier.fillMaxWidth()) {
+        BasicText(
+          "Body 14sp",
+          Modifier.fillMaxWidth(0.5f),
+          style = TextStyle(color = Color.Black, fontSize = 14.sp),
+        )
+        BasicText(
+          "Convert Units",
+          Modifier.fillMaxWidth(0.5f),
+          style = TextStyle(color = Color.Black, fontSize = 28.sp),
+        )
+      }
+    }
+
+    // Mutant 1: non-scaling dp-sized text (matches at 1.0f, diverges on fontSize at 2.0f).
+    val nonScalingDpMutant: @Composable () -> Unit = {
+      val bodyDpAsSp = with(LocalDensity.current) { 14.dp.toSp() }
+      Column(Modifier.fillMaxWidth()) {
+        BasicText(
+          "Body 14sp",
+          Modifier.fillMaxWidth(0.5f),
+          style = TextStyle(color = Color.Black, fontSize = bodyDpAsSp),
+        )
+        BasicText(
+          "Convert Units",
+          Modifier.fillMaxWidth(0.5f),
+          style = TextStyle(color = Color.Black, fontSize = 28.sp),
+        )
+      }
+    }
+
+    // Mutant 2: maxLines = 1 + Ellipsis on 28sp heading (fits at 1.0f, ellipsizes at 2.0f).
+    val ellipsizedMutant: @Composable () -> Unit = {
+      Column(Modifier.fillMaxWidth()) {
+        BasicText(
+          "Body 14sp",
+          Modifier.fillMaxWidth(0.5f),
+          style = TextStyle(color = Color.Black, fontSize = 14.sp),
+        )
+        BasicText(
+          "Convert Units",
+          Modifier.fillMaxWidth(0.5f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          style = TextStyle(color = Color.Black, fontSize = 28.sp),
+        )
+      }
+    }
+
+    try {
+      // At fontScale = 1.0f, both mutants pass (hiding the large-font regressions).
+      RuntimeEnvironment.setFontScale(1.0f)
+      val legacy1x = captureView()
+      assertWithMessage("1.0x equivalent")
+        .that(Diff.diff(legacy1x, captureCompose(equivalentCompose)).verdict)
+        .isEqualTo(Verdict.MATCHED)
+      assertWithMessage("1.0x hides non-scaling dp mutant")
+        .that(Diff.diff(legacy1x, captureCompose(nonScalingDpMutant)).verdict)
+        .isEqualTo(Verdict.MATCHED)
+      assertWithMessage("1.0x hides single-line ellipsis mutant")
+        .that(Diff.diff(legacy1x, captureCompose(ellipsizedMutant)).developerVerdict)
+        .isEqualTo(Verdict.MATCHED)
+
+      // At DisplayProfile.PHONE_LARGE_FONT (fontScale = 2.0f), equivalent View/Compose matches
+      // across both 14sp and 28sp (non-linear FontScaleConverter), while both mutants are caught.
+      RuntimeEnvironment.setFontScale(DisplayProfile.PHONE_LARGE_FONT.fontScale)
+      val legacy2x = captureView()
+      assertThat(DisplayProfile.PHONE_LARGE_FONT.matches(legacy2x)).isTrue()
+      assertThat(legacy2x.conditions.fontScale).isEqualTo(2.0f)
+
+      val matched2x = Diff.diff(legacy2x, captureCompose(equivalentCompose))
+      assertWithMessage("2.0x equivalent\n${ReportText.summary(matched2x)}")
+        .that(matched2x.verdict)
+        .isEqualTo(Verdict.MATCHED)
+
+      val dpMutant2x = Diff.diff(legacy2x, captureCompose(nonScalingDpMutant))
+      assertWithMessage("2.0x must catch non-scaling dp mutant\n${ReportText.summary(dpMutant2x)}")
+        .that(dpMutant2x.verdict)
+        .isEqualTo(Verdict.UNMATCHED)
+
+      val ellipsisMutant2x = Diff.diff(legacy2x, captureCompose(ellipsizedMutant))
+      assertWithMessage("2.0x must catch ellipsis mutant\n${ReportText.summary(ellipsisMutant2x)}")
+        .that(ellipsisMutant2x.developerVerdict)
+        .isEqualTo(Verdict.UNMATCHED)
+    } finally {
+      RuntimeEnvironment.setFontScale(1.0f)
+    }
   }
 
   @Test

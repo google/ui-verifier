@@ -120,6 +120,27 @@ identically on a device backend and under Robolectric when simulated
     when legacy keeps the keyboard open and migrated dismisses it), `TraceDiff`
     emits a deciding `Category.BEHAVIOR` `UNMATCHED` check (`ime visible`).
 
+## Environment toggles and crash verification
+
+In addition to IME focus retention, a device/emulator smoke run should exercise
+runtime configuration changes and verify that no uncaught crash occurred:
+
+*   **Dark mode toggle:** switch between day and night (`adb shell cmd uimode
+    night yes` / `no`) and verify the screen survives configuration recreation
+    without losing state or painting opaque backgrounds over the host surface.
+*   **Font-scale toggle:** switch between default (`1.0`) and large (`2.0`)
+    accessibility font scale (`adb shell settings put system font_scale 2.0`,
+    restored to `1.0` in cleanup) to confirm no text clipping or overlapping
+    controls on real font rendering.
+*   **Rotation toggle:** disable accelerometer rotation (`settings put system
+    accelerometer_rotation 0`), toggle portrait (`user_rotation 0`) and
+    landscape (`user_rotation 1`), and restore `accelerometer_rotation 1` in
+    cleanup to verify state preservation across configuration changes.
+*   **Crash log check (`logcat -b crash`):** clear the crash buffer before the
+    smoke run (`adb -s "$SERIAL" logcat -b crash -c`) and inspect
+    `adb -s "$SERIAL" logcat -b crash -d` afterwards; any `FATAL EXCEPTION` or
+    `Fatal signal` (native crash) fails the smoke check.
+
 ## TODO entries
 
 Tracked in [TODO.md](TODO.md), "When the oracle is used beyond migrations".

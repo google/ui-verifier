@@ -355,6 +355,11 @@ For a dialog migration, keep the `DialogFragment` shell and return a `ComposeVie
 `onCreateView`.
 
 **Host fidelity & constrained-height / dark-theme checks:**
+- **Discover every Fragment host before writing a seam:** Before writing a seam for any `Fragment`,
+  run `git grep <FragmentName>` across the repository to inventory every call site and container
+  (`Activity`, `ViewPager2`, `BottomSheetDialogFragment`, quick actions, or navigation graph
+  destinations). Missing a secondary host (such as a bottom-sheet or quick-action entry point) is a
+  common source of escaped regressions.
 - **Always check embedded Fragments inside their real parent host:** When migrating a child
   `Fragment` that the app embeds inside a `ViewPager2`, `BottomSheetDialogFragment`, or parent
   container Fragment, verifying it *only* in a standalone `MATCH_PARENT` `FragmentActivity` can
@@ -380,8 +385,9 @@ For a dialog migration, keep the `DialogFragment` shell and return a `ComposeVie
   unexpected `Modifier.verticalScroll(...)` added when legacy had no `ScrollView` (`root scroll`).
 - Prefer `override fun profiles() = DisplayProfile.TWO_TIER` (full multi-step traces and
   auto-exploration on `phone_compact`; initial-screen-only checks on `phone_compact_dark`,
-  `phone_tall`, and `tablet` via `screenOnly = true`) so light, dark, and size/density profiles
-  are verified together without multiplying trace execution time. Use
+  `phone_large_font`, `phone_tall`, and `tablet` via `screenOnly = true`) so light, dark, 2.0×
+  font-scale, and size/density profiles are verified together without multiplying trace execution
+  time. Use
   `DisplayProfile.STANDARD_WITH_DARK` if you want full traces on every profile, or add custom
   `DisplayProfile(..., screenOnly = true)` entries paired with `onProfileSetup(profile)` for
   app-specific themes (such as pure-black themes).

@@ -173,7 +173,7 @@ class ProfileSetupAndHostTest {
       assertThat(legacyLaunches[profile.name]).isEqualTo(2)
     }
 
-    // Matching migration passes across all 4 profiles with no vacuous UNVERIFIED on Tier 2.
+    // Matching migration passes across all 5 profiles with no vacuous UNVERIFIED on Tier 2.
     val okReport = EquivalenceMatcher.match(legacyDir, migratedOkDir)
     assertThat(okReport.overall).isEqualTo(Verdict.MATCHED)
     assertThat(okReport.traces.keys).containsExactly(DisplayProfile.PHONE_COMPACT)

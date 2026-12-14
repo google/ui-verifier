@@ -46,11 +46,28 @@ class DisplayProfileTest {
       .containsExactly(false, false, false, false)
       .inOrder()
     assertThat(DisplayProfile.TWO_TIER.map { it.name })
-      .containsExactly("phone_compact", "phone_compact_dark", "phone_tall", "tablet")
+      .containsExactly(
+        "phone_compact",
+        "phone_compact_dark",
+        "phone_large_font",
+        "phone_tall",
+        "tablet",
+      )
       .inOrder()
     assertThat(DisplayProfile.TWO_TIER.map { it.screenOnly })
-      .containsExactly(false, true, true, true)
+      .containsExactly(false, true, true, true, true)
       .inOrder()
+  }
+
+  @Test
+  fun phoneLargeFont_matchesDoubleFontScaleOnly() {
+    val large = DisplayProfile.PHONE_LARGE_FONT
+
+    assertThat(large.screenOnly).isFalse()
+    assertThat(large.fontScale).isEqualTo(2.0f)
+    assertThat(large.density).isEqualTo(2f)
+    assertThat(large.matches(capture(2f, 360, 640, fontScale = 2.0f))).isTrue()
+    assertThat(large.matches(capture(2f, 360, 640, fontScale = 1.0f))).isFalse()
   }
 
   @Test

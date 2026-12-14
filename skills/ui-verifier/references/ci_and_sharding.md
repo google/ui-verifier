@@ -247,7 +247,7 @@ The default is `DisplayProfile.STANDARD`:
 For orthogonal two-tier execution (avoiding `N × full traces` when adding dark mode and multiple
 sizes), use `DisplayProfile.TWO_TIER`:
 - `phone_compact` (`screenOnly = false`): Tier 1 — full multi-step traces and auto-exploration;
-- `phone_compact_dark`, `phone_tall`, `tablet` (`screenOnly = true`): Tier 2 — opening screen only.
+- `phone_compact_dark`, `phone_large_font`, `phone_tall`, `tablet` (`screenOnly = true`): Tier 2 — opening screen only.
 
 Define your own (set `screenOnly = true` on orthogonal visual/theme profiles):
 ```kotlin

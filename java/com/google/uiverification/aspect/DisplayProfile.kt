@@ -139,6 +139,13 @@ data class DisplayProfile(
     val PHONE_COMPACT_DARK = DisplayProfile("phone_compact_dark", 360, 640, "xhdpi", night = true)
 
     /**
+     * A small phone at 2.0× accessibility font scale (`Configuration.fontScale = 2.0f`), catching
+     * text clipping, overlapping controls, and non-scaling font sizes.
+     */
+    val PHONE_LARGE_FONT =
+      DisplayProfile("phone_large_font", 360, 640, "xhdpi", fontScale = 2.0f)
+
+    /**
      * A tall phone: the width and density of [PHONE_COMPACT] with half again the height, so that
      * what is centered or placed from the bottom moves, while nothing else changes.
      */
@@ -167,14 +174,16 @@ data class DisplayProfile(
 
     /**
      * Orthogonal two-tier profiles, in report order: [PHONE_COMPACT] runs full multi-step traces
-     * and auto-exploration (Tier 1), while [PHONE_COMPACT_DARK], [PHONE_TALL], and [TABLET] capture
-     * only the opening screen ([screenOnly] = `true`, Tier 2) to verify dark mode and layout reflow
-     * without multiplying trace execution time.
+     * and auto-exploration (Tier 1), while [PHONE_COMPACT_DARK], [PHONE_LARGE_FONT], [PHONE_TALL],
+     * and [TABLET] capture only the opening screen ([screenOnly] = `true`, Tier 2) to verify dark
+     * mode, large-font accessibility scaling, and layout reflow without multiplying trace execution
+     * time.
      */
     val TWO_TIER: List<DisplayProfile> =
       listOf(
         PHONE_COMPACT,
         PHONE_COMPACT_DARK.copy(screenOnly = true),
+        PHONE_LARGE_FONT.copy(screenOnly = true),
         PHONE_TALL.copy(screenOnly = true),
         TABLET.copy(screenOnly = true),
       )
