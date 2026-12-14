@@ -412,6 +412,7 @@ object CaptureJson {
         if (aspect.focused) put("focused", true)
         if (aspect.password) put("password", true)
         if (aspect.indeterminate) put("indeterminate", true)
+        if (aspect.inputConstraint != null) put("inputConstraint", aspect.inputConstraint.name)
       }
       is ImageAspect -> {
         put("fingerprint", aspect.fingerprint.hex)
@@ -594,6 +595,8 @@ object CaptureJson {
           focused = o.booleanOrNull("focused") ?: false,
           password = o.booleanOrNull("password") ?: false,
           indeterminate = o.booleanOrNull("indeterminate") ?: false,
+          inputConstraint =
+            o.stringOrNull("inputConstraint")?.let(AffordanceAspect.InputConstraint::valueOf),
         )
       "image" ->
         ImageAspect(

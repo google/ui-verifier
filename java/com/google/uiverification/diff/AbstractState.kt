@@ -1368,6 +1368,20 @@ class ScreenAnalysis(
     return targetKey(n, tgt)
   }
 
+  /**
+   * The [AffordanceAspect.InputConstraint] declared on the editable field whose [fieldKey] is
+   * [field] in the top non-occluded window, or `null` if unconstrained or not found.
+   */
+  fun inputConstraintOf(field: String): AffordanceAspect.InputConstraint? {
+    val top = topWindow()
+    for (n in order) {
+      if (n.editable && n.windowIndex == top && !occluded(n) && fieldKey(n) == field) {
+        return n.aff?.inputConstraint
+      }
+    }
+    return null
+  }
+
   /** The action class of an action of [kind] on [n], named by [tgt]: [targetKey] and the kind. */
   fun actionClass(n: AnalyzedNode, kind: ActionKind, tgt: UiTarget): String =
     "${targetKey(n, tgt)} ${kind.wireName}"

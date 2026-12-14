@@ -276,13 +276,13 @@ object TraceSynthesizer {
     for ((i, e) in valid.withIndex()) {
       val srcEdges = outOf.getOrPut(e.src) { mutableListOf() }
       srcEdges.add(i)
-      if (e.dst in states) {
+      if (e.dst in states && !e.endsTrace) {
         val walkEdges = walk.getOrPut(e.src) { mutableListOf() }
         walkEdges.add(i)
       }
     }
     for ((i, into) in valid.withIndex()) {
-      if (into.dst !in states || into.dst == into.src) continue
+      if (into.dst !in states || into.dst == into.src || into.endsTrace) continue
       for (o in outOf[into.dst].orEmpty()) {
         val out = valid[o]
         if (out.dst == out.src && isScroll(out.action)) continue
@@ -345,7 +345,7 @@ object TraceSynthesizer {
           steps.add(into)
           steps.add(out)
           target.remove(key(into, out))
-          if (valid[out].dst !in states) break
+          if (valid[out].dst !in states || valid[out].endsTrace) break
           cur = valid[out].dst
         }
         if (steps.isEmpty()) break
@@ -426,7 +426,7 @@ object TraceSynthesizer {
   ): SynthesizedTraceResult {
     val states = exploration.states
     val edges = exploration.edges
-    val valid = edges.filter { it.dst in states || it.dst == TERMINAL }
+    val valid = edges.filter { it.dst in states || it.dst == TERMINAL || it.endsTrace }
 
     // Best terminal edge per (cls, terminalEffect), from shallowest state
     val bestTerminal = LinkedHashMap<Pair<String, String?>, Int>()
@@ -474,6 +474,10 @@ object TraceSynthesizer {
     val required = LinkedHashSet<Int>()
     for ((i, e) in valid.withIndex()) {
       if (e.dst == TERMINAL) continue
+      if (e.endsTrace) {
+        required.add(i)
+        continue
+      }
       val srcDepth = states[e.src]?.depth ?: 0
       if (srcDepth == 0) {
         required.add(i)
@@ -530,7 +534,7 @@ object TraceSynthesizer {
           )
         for (i in sortedOutgoing) {
           val e = valid[i]
-          if (e.dst == TERMINAL || e.dst in seen) continue
+          if (e.dst == TERMINAL || e.endsTrace || e.dst in seen) continue
           seen.add(e.dst)
           dq.add(Pair(e.dst, path + listOf(i)))
         }
@@ -553,7 +557,7 @@ object TraceSynthesizer {
           val rank = { i: Int ->
             val e = valid[i]
             when {
-              e.dst == s && isScroll(e.action) -> SCROLL_SELF_LOOP_RANK
+              e.endsTrace || (e.dst == s && isScroll(e.action)) -> SCROLL_SELF_LOOP_RANK
               e.dst == s -> 0
               e.dst in expanded -> 1
               e.dst != TERMINAL -> 2

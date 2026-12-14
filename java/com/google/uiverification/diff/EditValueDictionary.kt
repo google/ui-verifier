@@ -16,6 +16,8 @@
 
 package com.google.uiverification.diff
 
+import com.google.uiverification.aspect.AffordanceAspect.InputConstraint
+
 /**
  * Canonical dictionary of candidate edit values used by automatic exploration to discover input
  * validation edge cases (errors, icons, helper text, disabled buttons).
@@ -89,16 +91,36 @@ object EditValueDictionary {
    * [value] itself, except that a value of one character is typed twice (`a` -> `aa`).
    *
    * The exploration sets text as an accessibility service would (ActionExecutor: `ACTION_SET_TEXT`
-   * on a View, the `SetText` semantics action on Compose), and the two toolkits mask a
-   * one-character set differently. A View password field reveals the last typed character only from
-   * the span watcher of `PasswordTransformationMethod` on an edit of its existing text;
-   * `TextView.setText` makes a new text and removes the revealed spans, so a set never reveals, on
-   * a device as under Robolectric. A Compose secure field (`BasicSecureTextField`,
-   * `TextObfuscationMode.RevealLastTyped`) reveals the character of any change that inserts exactly
-   * one character, until a timer hides it, which a settled screen does not wait for. Two characters
-   * set at once are one change of length 2, which neither toolkit reveals, so both screens show the
-   * whole value masked. TextProbe probes a password field with two characters for the same reason.
+   * on unconstrained and password Views, `editableText.replace` on non-password `InputType`-
+   * constrained Views so `KeyListener` filters run, and the `SetText` semantics action on Compose),
+   * and the two toolkits mask a one-character set differently. A View password field reveals the
+   * last typed character only from the span watcher of `PasswordTransformationMethod` on an edit of
+   * its existing text; `TextView.setText` makes a new text and removes the revealed spans, so a set
+   * never reveals, on a device as under Robolectric (numeric password fields are excluded from
+   * `inputConstraint` so they keep the `ACTION_SET_TEXT` path). A Compose secure field
+   * (`BasicSecureTextField`, `TextObfuscationMode.RevealLastTyped`) reveals the character of any
+   * change that inserts exactly one character, until a timer hides it, which a settled screen does
+   * not wait for. Two characters set at once are one change of length 2, which neither toolkit
+   * reveals, so both screens show the whole value masked. TextProbe probes a password field with
+   * two characters for the same reason.
    */
   fun forField(value: String, password: Boolean): String =
     if (password && value.codePointCount(0, value.length) == 1) value + value else value
+
+  /**
+   * Concise, deterministic invalid/boundary inputs tailored to [constraint] (from a legacy View
+   * field's `InputType`), so automatic exploration catches missing Compose character filtering
+   * without requiring manual `inputCases()`.
+   *
+   * Returns an empty list for unconstrained fields (`null`).
+   */
+  fun constraintValues(constraint: InputConstraint?): List<String> =
+    when (constraint) {
+      null -> emptyList()
+      InputConstraint.NUMBER -> listOf("-1.5a")
+      InputConstraint.NUMBER_SIGNED -> listOf("--5", "1-5.a")
+      InputConstraint.NUMBER_DECIMAL -> listOf("1..5", "-1,5a")
+      InputConstraint.NUMBER_SIGNED_DECIMAL -> listOf("a1,5..2", "1-5", "--5")
+      InputConstraint.PHONE -> listOf("z15")
+    }
 }

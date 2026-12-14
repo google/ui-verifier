@@ -18,7 +18,9 @@ package com.google.uiverification.diff
 
 import com.google.common.truth.Truth.assertThat
 import com.google.uiverification.aspect.AffordanceAspect
+import com.google.uiverification.aspect.AffordanceAspect.InputConstraint
 import com.google.uiverification.aspect.CaptureConditions
+import com.google.uiverification.aspect.CaptureJson
 import com.google.uiverification.aspect.CaptureNode
 import com.google.uiverification.aspect.CaptureResult
 import com.google.uiverification.aspect.CaptureWindow
@@ -163,7 +165,43 @@ class EditValueDictionaryTest {
     assertThat(typed(password)).contains(EditValueDictionary.VALID)
   }
 
-  private fun makeScreenWithField(password: Boolean = false): CaptureResult {
+  @Test
+  fun constraintValues_areConciseAndTailoredToInputConstraint() {
+    assertThat(EditValueDictionary.constraintValues(null)).isEmpty()
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER)).containsExactly("-1.5a")
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER_SIGNED))
+      .containsExactly("--5", "1-5.a")
+      .inOrder()
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER_DECIMAL))
+      .containsExactly("1..5", "-1,5a")
+      .inOrder()
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER_SIGNED_DECIMAL))
+      .containsExactly("a1,5..2", "1-5", "--5")
+      .inOrder()
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.PHONE)).containsExactly("z15")
+  }
+
+  @Test
+  fun inputConstraint_roundTripsThroughCaptureJsonAndScreenAnalysis() {
+    val constrained = makeScreenWithField(inputConstraint = InputConstraint.NUMBER_SIGNED_DECIMAL)
+    val roundTripped = CaptureJson.read(CaptureJson.write(constrained))
+    val aff = roundTripped.state.aspects.filterIsInstance<AffordanceAspect>().single()
+    assertThat(aff.inputConstraint).isEqualTo(InputConstraint.NUMBER_SIGNED_DECIMAL)
+    val analysis = ScreenAnalysis(roundTripped)
+    assertThat(analysis.inputConstraintOf("{\"hint\": \"Username\"}"))
+      .isEqualTo(InputConstraint.NUMBER_SIGNED_DECIMAL)
+
+    val unconstrained = makeScreenWithField(inputConstraint = null)
+    val unconstrainedJson = CaptureJson.write(unconstrained)
+    assertThat(unconstrainedJson).doesNotContain("inputConstraint")
+    assertThat(ScreenAnalysis(CaptureJson.read(unconstrainedJson)).inputConstraintOf("{\"hint\": \"Username\"}"))
+      .isNull()
+  }
+
+  private fun makeScreenWithField(
+    password: Boolean = false,
+    inputConstraint: InputConstraint? = null,
+  ): CaptureResult {
     val window = CaptureWindow(0, PxRect(0f, 0f, 400f, 800f), null, null)
     val rootId = NodeId("0")
     val containerId = NodeId("0/1")
@@ -186,6 +224,7 @@ class EditValueDictionaryTest {
           checked = null,
           focused = true,
           password = password,
+          inputConstraint = inputConstraint,
         ),
       )
     return CaptureResult(

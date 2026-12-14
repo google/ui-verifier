@@ -130,7 +130,34 @@ object ViewAffordanceCapture {
       checked,
       focused = info.isFocused,
       password = info.isPassword,
+      inputConstraint = if (Action.EDIT in actions) inputConstraint(info.inputType) else null,
     )
+  }
+
+  /**
+   * Maps a public Android [InputType] bitmask from `AccessibilityNodeInfo.getInputType()` to its
+   * toolkit-neutral [AffordanceAspect.InputConstraint], or `null` when the input type does not
+   * restrict characters at the key-listener level.
+   */
+  internal fun inputConstraint(inputType: Int): AffordanceAspect.InputConstraint? {
+    val inputClass = inputType and InputType.TYPE_MASK_CLASS
+    return when (inputClass) {
+      InputType.TYPE_CLASS_NUMBER -> {
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        if (variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) return null
+        val flags = inputType and InputType.TYPE_MASK_FLAGS
+        val signed = (flags and InputType.TYPE_NUMBER_FLAG_SIGNED) != 0
+        val decimal = (flags and InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0
+        when {
+          signed && decimal -> AffordanceAspect.InputConstraint.NUMBER_SIGNED_DECIMAL
+          signed -> AffordanceAspect.InputConstraint.NUMBER_SIGNED
+          decimal -> AffordanceAspect.InputConstraint.NUMBER_DECIMAL
+          else -> AffordanceAspect.InputConstraint.NUMBER
+        }
+      }
+      InputType.TYPE_CLASS_PHONE -> AffordanceAspect.InputConstraint.PHONE
+      else -> null
+    }
   }
 
   /**

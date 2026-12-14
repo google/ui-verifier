@@ -42,6 +42,7 @@ data class ExploredEdge(
   val terminalEffect: String? = null,
   val exception: String? = null,
   val sideEffects: List<String> = emptyList(),
+  val endsTrace: Boolean = false,
 )
 
 /** One abstract state discovered and recorded during exploration. */
@@ -475,6 +476,10 @@ object TraceExplorer {
     val dictionaryFields = LinkedHashSet<String>()
     // The state where each field got the dictionary: its first state in exploration order.
     val firstState = LinkedHashMap<String, String>()
+    // InputType-derived constraint probe values added for each constrained field in its first
+    // state; kept as leaf edges even when the legacy field filters them to the same abstract fill
+    // state, so missing Compose character filtering is caught automatically.
+    val fieldConstraints = LinkedHashMap<String, Set<String>>()
 
     /**
      * The response of [step] after [typed] was entered into [field], without what the typing
@@ -591,7 +596,9 @@ object TraceExplorer {
           if (rec.settled != null) {
             val dstSc = analyze(rec.settled)
             val dh = dstSc.abstractState().hash
-            addState(dstSc, rec.path, emptyList())?.let { newFrontier.add(it) }
+            if (!e.endsTrace) {
+              addState(dstSc, rec.path, emptyList())?.let { newFrontier.add(it) }
+            }
             dh
           } else {
             remap[e.dst] ?: e.dst
@@ -714,7 +721,7 @@ object TraceExplorer {
     }
 
     /** Records the edge of probe [p]; returns the reached state when it is new and expanded. */
-    fun record(p: Probe, view: ProbeView, level: Int): String? {
+    fun record(p: Probe, view: ProbeView, level: Int, endsTrace: Boolean = false): String? {
       val lastAction = p.actions.last()
       if (view.trace == null) {
         addEdge(ExploredEdge(p.src, "PRUNED", p.cls, p.label, lastAction, level))
@@ -778,11 +785,12 @@ object TraceExplorer {
           level = level,
           exception = edgeException(last.exception),
           sideEffects = effects,
+          endsTrace = endsTrace,
         ),
         settled = settled,
         path = p.actions,
       )
-      return addState(sc, p.actions, emptyList())
+      return if (endsTrace) null else addState(sc, p.actions, emptyList())
     }
 
     for (level in 1..maxDepth) {
@@ -793,7 +801,14 @@ object TraceExplorer {
         val valuesFor = { field: String ->
           if (dictionaryFields.add(field)) {
             firstState[field] = sh
-            dictionaryValues
+            val constraintVals = EditValueDictionary.constraintValues(sc.inputConstraintOf(field))
+            val added = constraintVals.filter { it !in dictionaryValues }
+            if (added.isNotEmpty()) {
+              fieldConstraints[field] = added.toSet()
+              dictionaryValues + added
+            } else {
+              dictionaryValues
+            }
           } else {
             laterValues
           }
@@ -920,6 +935,7 @@ object TraceExplorer {
         val srcScreen = screens.getValue(src)
         val fills = fillOthers(srcScreen, field, validValues)
         val base = states.getValue(src).path + fills
+        val constraintVals = fieldConstraints[field].orEmpty()
         for ((i, p) in group.withIndex()) {
           val repValue = reps[i]
           if (repValue == null) {
@@ -927,6 +943,13 @@ object TraceExplorer {
               EditDecision(src, field, p.editValue, kept = true, reason = "new response")
             )
             record(p, views.getValue(p.name), level)?.let { newFrontier.add(it) }
+            continue
+          }
+          if (p.editValue in constraintVals) {
+            decisions.add(
+              EditDecision(src, field, p.editValue, kept = true, reason = "input constraint probe")
+            )
+            record(p, views.getValue(p.name), level, endsTrace = true)
             continue
           }
           val rep = group[values.indexOf(repValue)]

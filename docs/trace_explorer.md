@@ -90,7 +90,10 @@ trace exercises, and notes where its traces were explored.
     a terminal edge; exploration does not follow it.
 7.  **Edit values.** See [edit_values.md](edit_values.md): each value is kept
     only if the app responds to it differently, immediately or after a commit
-    action.
+    action, except concise `InputType`-derived constraint probes on
+    character-restricted legacy fields (`AffordanceAspect.inputConstraint`),
+    which are kept once as end-of-trace leaf edges without expanding the
+    frontier.
 8.  **Budget.** `ExplorationBudget` bounds one exploration: at most 1500 probes
     (checked before each batch of 16, so the result stays deterministic) and at
     most 20 minutes of wall time (checked between batches; a safety net whose

@@ -66,5 +66,9 @@
         android:name=".ScrollChainActivity"
         android:exported="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    <activity
+        android:name=".NumericFieldFixtureActivity"
+        android:exported="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar" />
   </application>
 </manifest>

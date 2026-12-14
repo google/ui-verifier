@@ -44,6 +44,7 @@ import com.google.uiverification.aspect.TouchDelivery
 import com.google.uiverification.aspect.UiAction
 import com.google.uiverification.aspect.takenAction
 import com.google.uiverification.capture.compose.LayoutNodeBridge
+import com.google.uiverification.capture.view.ViewAffordanceCapture
 import com.google.uiverification.capture.view.ViewCaptureAdapter
 import com.google.uiverification.capture.view.material.MaterialAdapters
 
@@ -620,12 +621,29 @@ object ActionExecutor {
       is ScreenCapture.Node.OfView -> {
         val field = node.viewNode.view
         if (!field.isEnabled) return
+        val constrainedField =
+          (field as? TextView)?.takeIf {
+            ViewAffordanceCapture.inputConstraint(it.inputType) != null
+          }
         val args =
           Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
           }
         AppExceptions.runApp {
           field.requestFocus()
+          if (constrainedField != null) {
+            // Read editableText AFTER requestFocus() in case an OnFocusChangeListener replaces the
+            // buffer via setText(). Replacing the live Editable runs KeyListener filters (such as
+            // DigitsKeyListener / DialerKeyListener) as an IME commit does, unlike ACTION_SET_TEXT.
+            val editable = constrainedField.editableText
+            if (editable != null) {
+              editable.replace(0, editable.length, text)
+              if (constrainedField is EditText) {
+                constrainedField.setSelection(constrainedField.text?.length ?: 0)
+              }
+              return@runApp
+            }
+          }
           val handled =
             field.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
           if (!handled && field is TextView) {
