@@ -205,7 +205,19 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     val depthPlan: DepthPlan? = null,
     val expected: Map<String, List<String>> = emptyMap(),
     val editTags: Map<String, String> = emptyMap(),
+    val popupTraceNames: Set<String> = emptySet(),
   )
+
+  private fun opensSecondaryWindow(trace: TraceCapture): Boolean {
+    val base = maxOf(1, trace.initial.state.windows.size)
+    for (step in trace.steps) {
+      val settledWindows = step.settled?.state?.windows
+      if (settledWindows != null && settledWindows.size > base) return true
+      val heldWindows = step.held?.state?.windows
+      if (heldWindows != null && heldWindows.size > base) return true
+    }
+    return false
+  }
 
   /** The combined clock: Robolectric's looper and the rule's `mainClock`. */
   val clock =
@@ -634,10 +646,12 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       // Shard 0 explores; this shard replays its part of the synthesized traces.
       val plan = parallel.awaitPlan()
       replayPart(EXPLORE, seam, handTraces, plan, strict, shard, extras, factory, shots, parallel)
-      parallel.awaitDone(EXPLORE)
+      val popupNames = parallel.awaitDone(EXPLORE)
       val kept =
         AutoTracesJson.read(File(profileDir, AutoTracesJson.AUTOTRACES_FILE).readText()).traces
-      if (explored == null) explored = Explored(profile, kept, null, plan.expected, plan.editTags)
+      if (explored == null) {
+        explored = Explored(profile, kept, null, plan.expected, plan.editTags, popupNames)
+      }
       return null
     }
     val t0 = monotonicMillis()
@@ -690,10 +704,36 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       t3 = monotonicMillis()
       nondeterminism = LegacyReplays.compare(settled.baseline, second)
     }
-    val keptAuto = settled.keptAuto
-    val baseline = settled.baseline
-    val validations = settled.validations
+    val popupNames = LinkedHashSet<String>()
+    for (trace in settled.baseline) {
+      if (opensSecondaryWindow(trace)) popupNames.add(trace.name)
+    }
+    val handNames = handTraces.map { it.name }.toSet()
+    val keptAuto =
+      if (profile.popupTracesOnly) {
+        settled.keptAuto.filter { it.name in popupNames }
+      } else {
+        settled.keptAuto
+      }
+    val baseline =
+      if (profile.popupTracesOnly) {
+        settled.baseline.filter { it.name in handNames || it.name in popupNames }
+      } else {
+        settled.baseline
+      }
+    val validations =
+      if (profile.popupTracesOnly) {
+        settled.validations.filter { it.name in handNames || it.name in popupNames }
+      } else {
+        settled.validations
+      }
     val suitePruned = settled.pruned
+    if (profile.popupTracesOnly) {
+      notes.add(
+        "popup-only explore kept ${keptAuto.size} of ${settled.keptAuto.size} auto traces"
+      )
+      coverageNotes[profile] = notes
+    }
     profileDir.mkdirs()
     // Wall times of the phases, apart from the deterministic reports: the second replay is the cost
     // of the nondeterminism check, once per legacy baseline.
@@ -707,20 +747,23 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       .writeText(AutoTracesJson.write(synthesized.tree, rootHash = rootHash))
     File(profileDir, AutoTracesJson.EXPLORATION_FILE)
       .writeText(AutoTracesJson.writeExploration(exploration, synthesized, validations))
-    synthesized.depthPlan?.let {
-      depthReports[profile] = it.evaluate(baseline, validations, (handTraces + keptAuto).size)
+    if (!profile.popupTracesOnly) {
+      synthesized.depthPlan?.let {
+        depthReports[profile] = it.evaluate(baseline, validations, (handTraces + keptAuto).size)
+      }
     }
     if (explored == null) {
       explored =
         Explored(
           profile,
-          keptAuto,
+          settled.keptAuto,
           synthesized.depthPlan,
           synthesized.expected,
           exploration.editTags,
+          popupNames,
         )
     }
-    parallel?.writeDone(EXPLORE)
+    parallel?.writeDone(EXPLORE, popupNames)
     return ProfileRun(
       ProfileCaptures(
         screen,
@@ -1100,8 +1143,14 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     parallel: ParallelExplore? = null,
   ): ProfileRun? {
     val handTraces = handTraces(seam, profile)
-    val all = handTraces + reuse.traces
-    val plan = ParallelExplore.Plan(reuse.traces, reuse.expected, reuse.editTags)
+    val replayedAuto =
+      if (profile.popupTracesOnly) {
+        reuse.traces.filter { it.name in reuse.popupTraceNames }
+      } else {
+        reuse.traces
+      }
+    val all = handTraces + replayedAuto
+    val plan = ParallelExplore.Plan(replayedAuto, reuse.expected, reuse.editTags)
     val runWithScreenshots = { delta: List<UiTrace> ->
       runSuite(seam, delta, strict, extras = extras, factory = factory, screenshots = shots).traces
     }
@@ -1134,9 +1183,11 @@ class VerifierCapture(private val rule: ComposeTestRule) {
       nondeterminism = LegacyReplays.compare(settled.baseline, second)
     }
     val keptSuite = handTraces + settled.keptAuto
-    reuse.depthPlan?.let {
-      // The plan of the explored profile, checked against this profile's replay of its traces.
-      depthReports[profile] = it.evaluate(settled.baseline, settled.validations, keptSuite.size)
+    if (!profile.popupTracesOnly) {
+      reuse.depthPlan?.let {
+        // The plan of the explored profile, checked against this profile's replay of its traces.
+        depthReports[profile] = it.evaluate(settled.baseline, settled.validations, keptSuite.size)
+      }
     }
     profileDir.mkdirs()
     val timings =
@@ -1151,8 +1202,13 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     File(profileDir, AutoTracesJson.EXPLORATION_FILE).delete()
     val replayNotes =
       mutableListOf(
-        "auto traces explored on ${reuse.profile.name} and replayed here" +
-          " (-D$EXPLORE_EVERY_PROFILE_PROPERTY=true explores every profile)"
+        if (profile.popupTracesOnly) {
+          "popup-only replay of ${replayedAuto.size} of ${reuse.traces.size} auto traces explored" +
+            " on ${reuse.profile.name}"
+        } else {
+          "auto traces explored on ${reuse.profile.name} and replayed here" +
+            " (-D$EXPLORE_EVERY_PROFILE_PROPERTY=true explores every profile)"
+        }
       )
     if (settled.droppedAuto.isNotEmpty()) {
       replayNotes.add(

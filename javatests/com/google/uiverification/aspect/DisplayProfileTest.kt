@@ -141,6 +141,9 @@ class DisplayProfileTest {
     assertThrows(IllegalArgumentException::class.java) {
       DisplayProfile("p", 360, 640, "xhdpi", fontScale = 0f)
     }
+    assertThrows(IllegalArgumentException::class.java) {
+      DisplayProfile("p", 360, 640, "xhdpi", screenOnly = true, popupTracesOnly = true)
+    }
   }
 
   private fun capture(

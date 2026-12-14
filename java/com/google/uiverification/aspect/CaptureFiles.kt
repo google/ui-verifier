@@ -306,8 +306,11 @@ object CaptureFiles {
         val existing = mergedProfiles[key]
         if (existing == null) {
           mergedProfiles[key] = profile
-        } else if (existing.screenOnly != profile.screenOnly) {
-          // Mixed shards: only treat as screenOnly if every shard declared screenOnly = true.
+        } else if (
+          existing.screenOnly != profile.screenOnly ||
+            existing.popupTracesOnly != profile.popupTracesOnly
+        ) {
+          // Mixed shards: keep execution-tier flags only if every shard declared the same ones.
           mergedProfiles[key] = key
         }
       }
@@ -586,6 +589,7 @@ object CaptureFiles {
     put("layoutDirection", profile.layoutDirection.name)
     put("night", profile.night)
     if (profile.screenOnly) put("screenOnly", true)
+    if (profile.popupTracesOnly) put("popupTracesOnly", true)
   }
 
   private fun profileFromJson(o: JsonObject): DisplayProfile =
@@ -599,6 +603,8 @@ object CaptureFiles {
         field(o, "layoutDirection") { CaptureConditions.LayoutDirection.valueOf(it.content) },
       night = field(o, "night") { it.boolean },
       screenOnly = if ("screenOnly" in o) field(o, "screenOnly") { it.boolean } else false,
+      popupTracesOnly =
+        if ("popupTracesOnly" in o) field(o, "popupTracesOnly") { it.boolean } else false,
     )
 
   private fun parse(file: File): JsonObject {
