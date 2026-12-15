@@ -239,22 +239,27 @@ object Diff {
   const val WINDOWS = "windows"
 
   /**
-   * The check of an opaque background painted over a migrated root whose legacy root was
-   * transparent (had no opaque fill covering it).
+   * The report-only check of an opaque background painted over a migrated root whose legacy root
+   * was transparent (had no opaque fill covering it). Emitted in [DiffReport.reportOnlyChecks] so
+   * idiomatic Compose `Scaffold`/`Surface(fillMaxSize)` migrations do not cause false alarms
+   * (overview.md R5).
    */
   const val ROOT_BACKGROUND = "root background"
 
   /**
-   * The screen check of a migrated root whose measured height diverges significantly from its
+   * The report-only check of a migrated root whose measured height diverges significantly from its
    * legacy counterpart (for example `Modifier.fillMaxSize()` expanding to fill a
-   * `MeasureSpec.AT_MOST` host instead of wrapping content).
+   * `MeasureSpec.AT_MOST` host instead of wrapping content). Emitted in
+   * [DiffReport.reportOnlyChecks] so normal `wrap_content` vs `ComposeView` `MATCH_PARENT` screens
+   * do not cause false alarms.
    */
   const val ROOT_HEIGHT = "root height"
 
   /**
-   * The check of a non-editable scrollable affordance introduced under a migrated root whose legacy
-   * counterpart had no scrollable affordance (for example `Modifier.verticalScroll(...)` added
-   * under an `AT_MOST` host when the legacy layout had no `ScrollView`).
+   * The report-only check of a non-editable scrollable affordance introduced under a migrated root
+   * whose legacy counterpart had no scrollable affordance (for example `Modifier.verticalScroll` or
+   * `LazyColumn`). Emitted in [DiffReport.reportOnlyChecks] (consistent with
+   * `docs/limitation.md#affordances-do-not-decide-the-verdict`).
    */
   const val ROOT_SCROLL = "root scroll"
 
@@ -281,14 +286,16 @@ object Diff {
     if (screenChecks.any { it.verdict != Verdict.MATCHED }) {
       return DiffReport(emptyList(), emptyList(), screenChecks, config = config)
     }
-    if (!migrationLeft) {
-      screenChecks += compareRootHeights(legacy.state, migrated.state, legacy.density)
-    }
     val ignore = legacy.conditions.strict
     val tolerances = config.at(legacy.density)
     val drawables = ArrayList<DrawableAspect>()
     val entryCrossings = ArrayList<Finding>()
     val outOfScope = ArrayList<Finding>()
+    val reportOnlyChecks =
+      mutableListOf(compareWindows(legacy.state.windows, migrated.state.windows))
+    if (!migrationLeft) {
+      reportOnlyChecks += compareRootHeights(legacy.state, migrated.state, legacy.density)
+    }
     val exclusions = ExclusionDiff.pair(legacy.state, migrated.state, ignore)
     // The screen check of the comparison has matched, so both captures assert the same.
     val composeToCompose = legacy.comparison == Comparison.COMPOSE_TO_COMPOSE
@@ -304,12 +311,11 @@ object Diff {
         outOfScope,
         migrationLeft,
         composeToCompose,
+        reportOnlyChecks,
       ) + semantics.deciding
     val affordances = semantics.affordances
     val states = compareStates(legacy.state, migrated.state, exclusions)
     val descriptions = semantics.descriptions
-    val reportOnlyChecks =
-      mutableListOf(compareWindows(legacy.state.windows, migrated.state.windows))
 
     val accessibility: List<Finding>
     val accessibilityReportOnly: List<Finding>
@@ -604,6 +610,7 @@ object Diff {
     outOfScope: MutableList<Finding>,
     migrationLeft: Boolean = false,
     composeToCompose: Boolean = false,
+    reportOnlyChecks: MutableList<Check>? = null,
   ): List<Finding> {
     val legacy = legacyState.aspects
     val migrated = migratedState.aspects
@@ -635,6 +642,7 @@ object Diff {
         unpairedDrawables,
         scope,
         composeToCompose,
+        if (migrationLeft) null else reportOnlyChecks,
       )
     // Lists are paired by the texts and images paired above, which never depend on lists.
     val contentPairs = ArrayList<Pair<Aspect, Aspect>>()
@@ -670,8 +678,8 @@ object Diff {
     for (aspect in legacyUnverified) findings += Finding.unverified(aspect, null, aspect.reason)
     for (aspect in migratedUnverified) findings += Finding.unverified(null, aspect, aspect.reason)
     findings += compareToggles(legacy, migrated, migratedUnverified)
-    if (!composeToCompose && !migrationLeft) {
-      compareRootScrollability(legacyState, migratedState, findings)
+    if (!composeToCompose && !migrationLeft && reportOnlyChecks != null) {
+      compareRootScrollability(legacyState, migratedState, reportOnlyChecks)
     }
     findings += ExclusionDiff.frames(exclusions, tolerances)
     val kept = ExclusionDiff.apply(legacyState, migratedState, exclusions, findings)
@@ -803,6 +811,7 @@ object Diff {
     unpairedDrawables: MutableList<DrawableAspect>,
     scope: AnchorScope,
     composeToCompose: Boolean = false,
+    reportOnlyChecks: MutableList<Check>? = null,
   ): List<Finding> {
     val legacy = legacyState.aspects
     val migrated = migratedState.aspects
@@ -899,19 +908,18 @@ object Diff {
         findings,
       )
     } else {
-      val reportedRootDrawables =
+      if (reportOnlyChecks != null) {
         compareRootBackgrounds(
           legacyState,
           migratedState,
           legacy.filterIsInstance<DrawableAspect>(),
           migrated.filterIsInstance<DrawableAspect>(),
           migratedDrawables,
-          findings,
+          reportOnlyChecks,
         )
-      unpairedDrawables += legacyDrawables
-      for (drawable in migratedDrawables) {
-        if (drawable !in reportedRootDrawables) unpairedDrawables += drawable
       }
+      unpairedDrawables += legacyDrawables
+      unpairedDrawables += migratedDrawables
     }
     return findings
   }
@@ -975,7 +983,7 @@ object Diff {
   private fun compareRootScrollability(
     legacyState: ScreenState,
     migratedState: ScreenState,
-    findings: MutableList<Finding>,
+    reportOnlyChecks: MutableList<Check>,
   ) {
     val migratedScrollables = nonEditableScrollables(migratedState.aspects)
     if (migratedScrollables.isEmpty()) return
@@ -999,20 +1007,13 @@ object Diff {
         if (scrollable in reported) continue
         if (scrollable.nodeId in migratedSubtree) {
           reported += scrollable
-          findings +=
-            Finding(
-              legacy = null,
-              migrated = scrollable,
-              checks =
-                listOf(
-                  Check(
-                    ROOT_SCROLL,
-                    Verdict.UNMATCHED,
-                    "not scrollable",
-                    "scrollable",
-                    Category.COMPONENT,
-                  )
-                ),
+          reportOnlyChecks +=
+            Check(
+              ROOT_SCROLL,
+              Verdict.UNMATCHED,
+              "not scrollable",
+              "scrollable",
+              Category.COMPONENT,
             )
           break
         }
@@ -1091,12 +1092,12 @@ object Diff {
     allLegacyDrawables: List<DrawableAspect>,
     allMigratedDrawables: List<DrawableAspect>,
     unpairedMigratedDrawables: List<DrawableAspect>,
-    findings: MutableList<Finding>,
-  ): Set<DrawableAspect> {
+    reportOnlyChecks: MutableList<Check>,
+  ) {
     val reported = Collections.newSetFromMap(IdentityHashMap<DrawableAspect, Boolean>())
-    if (unpairedMigratedDrawables.isEmpty()) return reported
+    if (unpairedMigratedDrawables.isEmpty()) return
     val targets = rootTargets(legacyState, migratedState)
-    if (targets.isEmpty()) return reported
+    if (targets.isEmpty()) return
     val legacyChildren = childrenByParent(legacyState.nodes)
     val migratedChildren = childrenByParent(migratedState.nodes)
     val legacyNodeById = HashMap<NodeId, CaptureNode>()
@@ -1151,26 +1152,18 @@ object Diff {
           drawable.nodeId in migratedSubtree && isOpaqueRootFill(drawable, target.migratedBounds)
         ) {
           reported += drawable
-          findings +=
-            Finding(
-              legacy = null,
-              migrated = drawable,
-              checks =
-                listOf(
-                  Check(
-                    ROOT_BACKGROUND,
-                    Verdict.UNMATCHED,
-                    "transparent",
-                    "opaque",
-                    Category.COMPONENT,
-                  )
-                ),
+          reportOnlyChecks +=
+            Check(
+              ROOT_BACKGROUND,
+              Verdict.UNMATCHED,
+              "transparent",
+              "opaque",
+              Category.COMPONENT,
             )
           break
         }
       }
     }
-    return reported
   }
 
   private fun hasOpaqueOnNode(

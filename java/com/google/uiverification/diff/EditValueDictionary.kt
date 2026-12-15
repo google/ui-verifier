@@ -108,19 +108,23 @@ object EditValueDictionary {
     if (password && value.codePointCount(0, value.length) == 1) value + value else value
 
   /**
-   * Concise, deterministic invalid/boundary inputs tailored to [constraint] (from a legacy View
-   * field's `InputType`), so automatic exploration catches missing Compose character filtering
-   * without requiring manual `inputCases()`.
+   * Pure-invalid inputs tailored to [constraint] (from a legacy View field's `InputType`), so
+   * automatic exploration catches unfiltered Compose fields without requiring manual `inputCases()`
+   * and without causing false alarms on idiomatic Compose reject-on-invalid guards.
+   *
+   * Every probe contains only characters that the corresponding View `DigitsKeyListener` /
+   * `DialerKeyListener` strips completely to `""` AND that idiomatic Compose guards
+   * (`toDoubleOrNull()`, regex, or `InputTransformation { revertAllChanges() }`) reject to `""`.
    *
    * Returns an empty list for unconstrained fields (`null`).
    */
   fun constraintValues(constraint: InputConstraint?): List<String> =
     when (constraint) {
       null -> emptyList()
-      InputConstraint.NUMBER -> listOf("-1.5a")
-      InputConstraint.NUMBER_SIGNED -> listOf("--5", "1-5.a")
-      InputConstraint.NUMBER_DECIMAL -> listOf("1..5", "-1,5a")
-      InputConstraint.NUMBER_SIGNED_DECIMAL -> listOf("a1,5..2", "1-5", "--5")
-      InputConstraint.PHONE -> listOf("z15")
+      InputConstraint.NUMBER -> listOf("abc", ".", "-")
+      InputConstraint.NUMBER_SIGNED -> listOf("abc", ".")
+      InputConstraint.NUMBER_DECIMAL -> listOf("abc", "-")
+      InputConstraint.NUMBER_SIGNED_DECIMAL -> listOf("abc")
+      InputConstraint.PHONE -> listOf("xyz")
     }
 }

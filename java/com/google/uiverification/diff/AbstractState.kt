@@ -1382,6 +1382,17 @@ class ScreenAnalysis(
     return null
   }
 
+  /** Whether the editable field whose [fieldKey] is [field] is currently empty. */
+  fun isFieldEmpty(field: String): Boolean {
+    val top = topWindow()
+    for (n in order) {
+      if (n.editable && n.windowIndex == top && !occluded(n) && fieldKey(n) == field) {
+        return genericFillState(n) == "empty"
+      }
+    }
+    return false
+  }
+
   /** The action class of an action of [kind] on [n], named by [tgt]: [targetKey] and the kind. */
   fun actionClass(n: AnalyzedNode, kind: ActionKind, tgt: UiTarget): String =
     "${targetKey(n, tgt)} ${kind.wireName}"
