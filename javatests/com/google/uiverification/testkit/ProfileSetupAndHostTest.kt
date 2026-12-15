@@ -392,11 +392,14 @@ class ProfileSetupAndHostTest {
       .isEqualTo(Verdict.MATCHED)
 
     val fillReport = EquivalenceMatcher.match(legacyDir, fillDir)
-    assertThat(fillReport.screens.reports.getValue(DisplayProfile.PHONE_COMPACT).developerVerdict)
-      .isEqualTo(Verdict.MATCHED)
-    assertThat(fillReport.screens.reports.getValue(ConstrainedHeightHost.PROFILE).developerVerdict)
-      .isEqualTo(Verdict.UNMATCHED)
-    assertThat(fillReport.overall).isEqualTo(Verdict.UNMATCHED)
+    val fullScreenReport = fillReport.screens.reports.getValue(DisplayProfile.PHONE_COMPACT)
+    val wrapReport = fillReport.screens.reports.getValue(ConstrainedHeightHost.PROFILE)
+    assertThat(fullScreenReport.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(wrapReport.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(wrapReport.verdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(wrapReport.reportOnlyChecks.map { it.dimension })
+      .contains(com.google.uiverification.diff.Diff.ROOT_HEIGHT)
+    assertThat(fillReport.overall).isEqualTo(Verdict.MATCHED)
   }
 
   private fun counterSeam(

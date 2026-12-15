@@ -905,7 +905,7 @@ class TraceDiffTest {
   }
 
   @Test
-  fun imeVisible_matchesWhenEqual_isUnmatchedBehaviorWhenDismissed_andOmittedWhenNull() {
+  fun imeVisible_isReportOnlyWhenObserved_andOmittedWhenNull() {
     val tapField = UiAction.Click(UiTarget(editable = true))
     val open = trace(listOf(step(action = tapField, settled = afterOne, imeVisible = true)))
     val closed = trace(listOf(step(action = tapField, settled = afterOne, imeVisible = false)))
@@ -913,18 +913,23 @@ class TraceDiffTest {
 
     val matched = TraceDiff.diff(open, open)
     assertThat(matched.verdict).isEqualTo(Verdict.MATCHED)
-    val matchedIme = matched.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+    assertThat(matched.steps.single().checks.map { it.dimension })
+      .doesNotContain(TraceDiff.IME_VISIBLE)
+    val matchedIme =
+      matched.steps.single().reportOnlyChecks.single { it.dimension == TraceDiff.IME_VISIBLE }
     assertThat(matchedIme.verdict).isEqualTo(Verdict.MATCHED)
     assertThat(matchedIme.category).isEqualTo(Category.BEHAVIOR)
     assertThat(matchedIme.legacy).isEqualTo("true")
     assertThat(matchedIme.migrated).isEqualTo("true")
 
     val dismissed = TraceDiff.diff(open, closed)
-    assertThat(dismissed.verdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(dismissed.verdict(Category.BEHAVIOR)).isEqualTo(Verdict.UNMATCHED)
-    assertThat(dismissed.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    assertThat(dismissed.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(dismissed.verdict(Category.BEHAVIOR)).isEqualTo(Verdict.MATCHED)
+    assertThat(dismissed.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(dismissed.steps.single().checks.map { it.dimension })
+      .doesNotContain(TraceDiff.IME_VISIBLE)
     val dismissedIme =
-      dismissed.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+      dismissed.steps.single().reportOnlyChecks.single { it.dimension == TraceDiff.IME_VISIBLE }
     assertThat(dismissedIme.verdict).isEqualTo(Verdict.UNMATCHED)
     assertThat(dismissedIme.category).isEqualTo(Category.BEHAVIOR)
     assertThat(dismissedIme.legacy).isEqualTo("true")
@@ -933,6 +938,8 @@ class TraceDiffTest {
     val none = TraceDiff.diff(unobserved, unobserved)
     assertThat(none.verdict).isEqualTo(Verdict.MATCHED)
     assertThat(none.steps.single().checks.map { it.dimension })
+      .doesNotContain(TraceDiff.IME_VISIBLE)
+    assertThat(none.steps.single().reportOnlyChecks.map { it.dimension })
       .doesNotContain(TraceDiff.IME_VISIBLE)
   }
 

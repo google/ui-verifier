@@ -72,10 +72,13 @@ class RootBackgroundDiffTest {
   }
 
   @Test
-  fun transparentLegacyMigratedRoot_vsOpaqueMigratedRoot_isUnmatchedComponent() {
+  fun transparentLegacyMigratedRoot_vsOpaqueMigratedRoot_isMatchedWithReportOnlyDiagnostic() {
     val decorBounds = PxRect(0f, 0f, 720f, 1280f)
     val rootBounds = PxRect(0f, 0f, 720f, 1280f)
     // Both sides have an opaque DecorView ancestor (windowBackground), outside migratedRoot.
+    // Idiomatic Compose Scaffold/Surface(fillMaxSize) paints an opaque background over a legacy
+    // XML root that omitted android:background: must be MATCHED on developerVerdict (0% FA) while
+    // emitting ROOT_BACKGROUND in reportOnlyChecks.
     val decorDrawable = DrawableAspect(NodeId("0"), decorBounds, "decor", OPAQUE_WHITE)
     val surfaceDrawable = DrawableAspect(NodeId("0/0/c/0"), rootBounds, "surface", OPAQUE_DARK)
 
@@ -105,14 +108,12 @@ class RootBackgroundDiffTest {
 
     val report = Diff.diff(legacy, migrated)
 
-    assertThat(report.verdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
-    val finding = report.findings.single()
-    assertThat(finding.legacy).isNull()
-    assertThat(finding.migrated).isEqualTo(surfaceDrawable)
-    assertThat(finding.checks)
-      .containsExactly(
+    assertThat(report.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    assertThat(report.findings).isEmpty()
+    assertThat(report.reportOnlyChecks)
+      .contains(
         Check(Diff.ROOT_BACKGROUND, Verdict.UNMATCHED, "transparent", "opaque", Category.COMPONENT)
       )
   }
@@ -233,17 +234,16 @@ class RootBackgroundDiffTest {
 
     val report = Diff.diff(legacy, migrated)
 
-    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    val finding = report.findings.single()
-    assertThat(finding.migrated).isEqualTo(surfaceDrawable)
-    assertThat(finding.checks)
-      .containsExactly(
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.findings).isEmpty()
+    assertThat(report.reportOnlyChecks)
+      .contains(
         Check(Diff.ROOT_BACKGROUND, Verdict.UNMATCHED, "transparent", "opaque", Category.COMPONENT)
       )
   }
 
   @Test
-  fun asymmetricGate_legacyNullGate_transparentFragmentUnderOpaqueDecorView_isUnmatched() {
+  fun asymmetricGate_legacyNullGate_transparentFragmentUnderOpaqueDecorView_reportsRootBackground() {
     val bounds = PxRect(0f, 0f, 720f, 1280f)
     val decorDrawable = DrawableAspect(NodeId("0"), bounds, "decor", OPAQUE_WHITE)
     val surfaceDrawable = DrawableAspect(NodeId("0/0/c/0"), bounds, "surface", OPAQUE_DARK)
@@ -273,9 +273,9 @@ class RootBackgroundDiffTest {
 
     val report = Diff.diff(legacy, migrated)
 
-    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(report.findings.single().checks)
-      .containsExactly(
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.reportOnlyChecks)
+      .contains(
         Check(Diff.ROOT_BACKGROUND, Verdict.UNMATCHED, "transparent", "opaque", Category.COMPONENT)
       )
   }
@@ -427,12 +427,14 @@ class RootBackgroundDiffTest {
     val report = Diff.diff(legacy, migrated)
 
     assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.reportOnlyChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
     assertThat(report.screenChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
   }
 
   @Test
-  fun rootHeight_beyondTolerance_isUnmatchedComponent() {
-    // 240dp vs 400dp at density 2f: 160dp delta > max(48dp, 48dp).
+  fun rootHeight_beyondTolerance_isMatchedWithReportOnlyDiagnostic() {
+    // 120dp wrap_content legacy root vs 640dp ComposeView MATCH_PARENT (and 240dp vs 400dp):
+    // must NOT fail developerVerdict (0% FA) while emitting ROOT_HEIGHT in reportOnlyChecks.
     val legacyBounds = PxRect(0f, 800f, 720f, 1280f)
     val migratedBounds = PxRect(0f, 480f, 720f, 1280f)
     val legacy =
@@ -454,10 +456,42 @@ class RootBackgroundDiffTest {
 
     val report = Diff.diff(legacy, migrated)
 
-    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
-    assertThat(report.screenChecks)
+    assertThat(report.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    assertThat(report.screenChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
+    assertThat(report.reportOnlyChecks)
       .contains(Check(Diff.ROOT_HEIGHT, Verdict.UNMATCHED, "240dp", "400dp", Category.COMPONENT))
+  }
+
+  @Test
+  fun rootHeight_wrapContent120dpVsMatchParent640dp_doesNotFailDeveloperVerdict() {
+    val legacyBounds = PxRect(0f, 0f, 720f, 240f) // 120dp at density 2f
+    val migratedBounds = PxRect(0f, 0f, 720f, 1280f) // 640dp at density 2f
+    val legacy =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, legacyBounds, origin = NodeOrigin.VIEW)),
+        gate =
+          GateFacts(
+            listOf(GateRoot(legacyBounds, "content", 0, emptyList(), nodeId = NodeId("0/0")))
+          ),
+      )
+    val migrated =
+      capture(
+        aspects = emptyList(),
+        nodes = listOf(CaptureNode(NodeId("0/0"), null, migratedBounds, origin = NodeOrigin.HOST)),
+        gate =
+          GateFacts(
+            listOf(GateRoot(migratedBounds, "content", 1, emptyList(), nodeId = NodeId("0/0")))
+          ),
+      )
+
+    val report = Diff.diff(legacy, migrated)
+
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.reportOnlyChecks)
+      .contains(Check(Diff.ROOT_HEIGHT, Verdict.UNMATCHED, "120dp", "640dp", Category.COMPONENT))
   }
 
   @Test
@@ -484,10 +518,11 @@ class RootBackgroundDiffTest {
     val report = Diff.diff(legacy, migrated, migrationLeft = true)
 
     assertThat(report.screenChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
+    assertThat(report.reportOnlyChecks.map { it.dimension }).doesNotContain(Diff.ROOT_HEIGHT)
   }
 
   @Test
-  fun rootScroll_introducedOverNonScrollableLegacyRoot_isUnmatchedComponent() {
+  fun rootScroll_introducedOverNonScrollableLegacyRoot_isMatchedWithReportOnlyDiagnostic() {
     val rootBounds = PxRect(0f, 680f, 720f, 1280f)
     val scrollAffordance =
       AffordanceAspect(
@@ -519,13 +554,12 @@ class RootBackgroundDiffTest {
 
     val report = Diff.diff(legacy, migrated)
 
-    assertThat(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
-    val finding = report.findings.single()
-    assertThat(finding.legacy).isNull()
-    assertThat(finding.migrated).isEqualTo(scrollAffordance)
-    assertThat(finding.checks)
-      .containsExactly(
+    assertThat(report.verdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    assertThat(report.findings).isEmpty()
+    assertThat(report.reportOnlyChecks)
+      .contains(
         Check(
           Diff.ROOT_SCROLL,
           Verdict.UNMATCHED,

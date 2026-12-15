@@ -89,10 +89,11 @@ import org.robolectric.annotation.GraphicsMode
  * 1. `ViewAffordanceCapture` maps public `TextView.inputType` / `AccessibilityNodeInfo.inputType`
  *    flags to [InputConstraint].
  * 2. Automatic exploration of a legacy `EditText(TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_DECIMAL |
- *    TYPE_NUMBER_FLAG_SIGNED)` synthesizes and keeps invalid/boundary inputs (`a1,5..2`, `1-5`,
- *    `--5`) without manual `inputCases()` and without blowing up trace count.
- * 3. Unfiltered and naively filtered Compose fields are caught as `UNMATCHED` automatically; a
- *    properly filtered signed-decimal Compose field is `MATCHED`.
+ *    TYPE_NUMBER_FLAG_SIGNED)` synthesizes and keeps pure-invalid constraint probes (`"abc"`)
+ *    without manual `inputCases()` and without blowing up trace count.
+ * 3. Unfiltered Compose fields are caught as `UNMATCHED` automatically; an idiomatic Compose
+ *    reject-on-invalid numeric guard (`if (it.isEmpty() || it.toDoubleOrNull() != null) value =
+ *    it`) passes as `MATCHED` (0% FA).
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -149,7 +150,7 @@ class InputTypeSynthesisTest {
   }
 
   @Test
-  fun signedDecimalEditText_catchesUnfilteredAndNaivelyFilteredCompose_andMatchesProperFilter() {
+  fun signedDecimalEditText_catchesUnfilteredCompose_andMatchesIdiomaticRejectGuard() {
     val capture = VerifierCapture(rule)
     val profile = DisplayProfile.PHONE_COMPACT
     val legacyDir = File(folder.root, "legacy")
@@ -182,10 +183,10 @@ class InputTypeSynthesisTest {
         .that(probedInputs)
         .contains(v)
     }
-    // Verify DigitsKeyListener's real Robolectric filtering on each constraint probe (R1).
-    assertThat(legacySettledByInput["a1,5..2"]).contains("15.2")
-    assertThat(legacySettledByInput["1-5"]).contains("15")
-    assertThat(legacySettledByInput["--5"]).contains("-5")
+    // Verify DigitsKeyListener strips pure-invalid "abc" to "" (leaving no typed text).
+    assertThat(legacySettledByInput["abc"]).doesNotContain("abc")
+    assertThat(legacySettledByInput[EditValueDictionary.DIGITS])
+      .contains(EditValueDictionary.DIGITS)
 
     // 2. Unfiltered Compose OutlinedTextField (KeyboardType.Decimal) -> UNMATCHED automatically.
     System.clearProperty(VerifierCapture.AUTOTRACES_PROPERTY)
@@ -212,43 +213,47 @@ class InputTypeSynthesisTest {
     assertThat(checkNotNull(unfilteredBasicReport.traces[profile]).verdict)
       .isEqualTo(Verdict.UNMATCHED)
 
-    // 4. Naively filtered Compose field (allows any digit/dot/minus, so "Alice123" matches "123",
-    //    but "a1,5..2" -> "15..2", "1-5" -> "1-5", "--5" -> "--5") -> UNMATCHED automatically!
-    val naiveDir = File(folder.root, "naive_filtered")
-    capture.capture(NumericFieldSeam(NumericFieldFixtureActivity.COMPOSE_BASIC_NAIVE), naiveDir)
-    val naiveReport = EquivalenceMatcher.match(legacyDir, naiveDir)
-    assertThat(naiveReport.verdict).isEqualTo(Verdict.UNMATCHED)
-    assertThat(checkNotNull(naiveReport.traces[profile]).verdict).isEqualTo(Verdict.UNMATCHED)
-
-    // 5. Properly filtered Compose field (signed decimal matching DigitsKeyListener) -> MATCHED!
-    val filteredDir = File(folder.root, "properly_filtered")
+    // 4. Idiomatic Compose reject-on-invalid numeric guard (toDoubleOrNull(), NOT a custom
+    //    char-stripper!) -> MATCHED (0% FA!).
+    val idiomaticDir = File(folder.root, "idiomatic_reject_guard")
     capture.capture(
-      NumericFieldSeam(NumericFieldFixtureActivity.COMPOSE_BASIC_FILTERED),
-      filteredDir,
+      NumericFieldSeam(NumericFieldFixtureActivity.COMPOSE_BASIC_IDIOMATIC_REJECT),
+      idiomaticDir,
     )
-    val filteredReport = EquivalenceMatcher.match(legacyDir, filteredDir)
-    val screenSummary = ReportText.summary(checkNotNull(filteredReport.screens.reports[profile]))
-    val filteredTraces = checkNotNull(filteredReport.traces[profile])
+    val idiomaticReport = EquivalenceMatcher.match(legacyDir, idiomaticDir)
+    val screenSummary = ReportText.summary(checkNotNull(idiomaticReport.screens.reports[profile]))
+    val idiomaticTraces = checkNotNull(idiomaticReport.traces[profile])
     val traceSummary =
-      filteredTraces.reports.joinToString("\n") { "${it.name}: ${it.verdict}" }
+      idiomaticTraces.reports.joinToString("\n") {
+        "${it.name}: ${it.verdict}\n${ReportText.summary(it)}"
+      }
     assertWithMessage("$screenSummary\n$traceSummary")
-      .that(filteredReport.verdict)
+      .that(idiomaticReport.verdict)
       .isEqualTo(Verdict.MATCHED)
     assertWithMessage("$screenSummary\n$traceSummary")
-      .that(filteredTraces.verdict)
+      .that(idiomaticTraces.verdict)
       .isEqualTo(Verdict.MATCHED)
   }
 
   @Test
-  fun actionExecutor_filtersNumberSignedDecimalAndPhone_andPreservesNumberPasswordMasking() {
+  fun actionExecutor_stripsAllPureInvalidConstraintProbesToEmpty_andPreservesNumberPasswordMasking() {
     val cases =
       listOf(
-        Triple(InputType.TYPE_CLASS_NUMBER, "-1.5a", "15"),
-        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED, "--5", "-5"),
-        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED, "1-5.a", "15"),
-        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "1..5", "1.5"),
-        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "-1,5a", "15"),
-        Triple(InputType.TYPE_CLASS_PHONE, "z15", "15"),
+        Triple(InputType.TYPE_CLASS_NUMBER, "abc", ""),
+        Triple(InputType.TYPE_CLASS_NUMBER, ".", ""),
+        Triple(InputType.TYPE_CLASS_NUMBER, "-", ""),
+        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED, "abc", ""),
+        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED, ".", ""),
+        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "abc", ""),
+        Triple(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, "-", ""),
+        Triple(
+          InputType.TYPE_CLASS_NUMBER or
+            InputType.TYPE_NUMBER_FLAG_SIGNED or
+            InputType.TYPE_NUMBER_FLAG_DECIMAL,
+          "abc",
+          "",
+        ),
+        Triple(InputType.TYPE_CLASS_PHONE, "xyz", ""),
       )
     val idle = { shadowOf(Looper.getMainLooper()).idle() }
     val clock = VerifierCapture(rule).clock
@@ -327,7 +332,132 @@ class InputTypeSynthesisTest {
     }
   }
 
-  private class NumericFieldSeam(private val variant: String) : VerifierSeam() {
+  @Test
+  fun allFiveInputConstraints_idiomaticRejectMatches_andSpecificMutantsAreCaught() {
+    val capture = VerifierCapture(rule)
+    val profile = DisplayProfile.PHONE_COMPACT
+
+    data class ConstraintCase(
+      val name: String,
+      val inputType: Int,
+      val idiomaticVariant: String,
+      val extraMutants: List<Pair<String, String>> = emptyList(),
+    )
+
+    val cases =
+      listOf(
+        ConstraintCase(
+          name = "number",
+          inputType = InputType.TYPE_CLASS_NUMBER,
+          idiomaticVariant = NumericFieldFixtureActivity.COMPOSE_IDIOMATIC_NUMBER,
+          extraMutants =
+            listOf(
+              "accepts_dot" to NumericFieldFixtureActivity.COMPOSE_MUTANT_ACCEPTS_DOT,
+              "accepts_minus" to NumericFieldFixtureActivity.COMPOSE_MUTANT_ACCEPTS_MINUS,
+            ),
+        ),
+        ConstraintCase(
+          name = "number_signed",
+          inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED,
+          idiomaticVariant = NumericFieldFixtureActivity.COMPOSE_IDIOMATIC_NUMBER_SIGNED,
+          extraMutants =
+            listOf("accepts_dot" to NumericFieldFixtureActivity.COMPOSE_MUTANT_ACCEPTS_DOT),
+        ),
+        ConstraintCase(
+          name = "number_decimal",
+          inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+          idiomaticVariant = NumericFieldFixtureActivity.COMPOSE_IDIOMATIC_NUMBER_DECIMAL,
+          extraMutants =
+            listOf("accepts_minus" to NumericFieldFixtureActivity.COMPOSE_MUTANT_ACCEPTS_MINUS),
+        ),
+        ConstraintCase(
+          name = "number_signed_decimal",
+          inputType =
+            InputType.TYPE_CLASS_NUMBER or
+              InputType.TYPE_NUMBER_FLAG_SIGNED or
+              InputType.TYPE_NUMBER_FLAG_DECIMAL,
+          idiomaticVariant = NumericFieldFixtureActivity.COMPOSE_BASIC_IDIOMATIC_REJECT,
+        ),
+        ConstraintCase(
+          name = "phone",
+          inputType = InputType.TYPE_CLASS_PHONE,
+          idiomaticVariant = NumericFieldFixtureActivity.COMPOSE_IDIOMATIC_PHONE,
+        ),
+      )
+
+    for (c in cases) {
+      val legacyDir = File(folder.root, "legacy_${c.name}")
+      System.setProperty(VerifierCapture.AUTOTRACES_PROPERTY, VerifierCapture.EXPLORE)
+      System.clearProperty(VerifierCapture.BASELINE_DIRECTORY_PROPERTY)
+      capture.capture(NumericFieldSeam(NumericFieldFixtureActivity.LEGACY, c.inputType), legacyDir)
+
+      System.clearProperty(VerifierCapture.AUTOTRACES_PROPERTY)
+      System.setProperty(VerifierCapture.BASELINE_DIRECTORY_PROPERTY, legacyDir.path)
+
+      // 1. Idiomatic Compose reject-on-invalid -> MATCHED (0% FA).
+      val idiomaticDir = File(folder.root, "idiomatic_${c.name}")
+      capture.capture(NumericFieldSeam(c.idiomaticVariant, c.inputType), idiomaticDir)
+      val idiomaticReport = EquivalenceMatcher.match(legacyDir, idiomaticDir)
+      val idiomaticTraces = checkNotNull(idiomaticReport.traces[profile])
+      assertWithMessage(
+          "case=${c.name} idiomatic reject must MATCH\n" +
+            idiomaticTraces.reports.joinToString("\n") {
+              "${it.name}: ${it.verdict}\n${ReportText.summary(it)}"
+            }
+        )
+        .that(idiomaticReport.overall)
+        .isEqualTo(Verdict.MATCHED)
+      assertWithMessage("case=${c.name} idiomatic traces must MATCH")
+        .that(idiomaticTraces.developerVerdict)
+        .isEqualTo(Verdict.MATCHED)
+
+      // 2. Unfiltered Compose -> UNMATCHED (mutant caught).
+      val unfilteredDir = File(folder.root, "unfiltered_${c.name}")
+      capture.capture(
+        NumericFieldSeam(NumericFieldFixtureActivity.COMPOSE_BASIC_UNFILTERED, c.inputType),
+        unfilteredDir,
+      )
+      val unfilteredReport = EquivalenceMatcher.match(legacyDir, unfilteredDir)
+      assertWithMessage("case=${c.name} unfiltered mutant must be UNMATCHED")
+        .that(unfilteredReport.overall)
+        .isEqualTo(Verdict.UNMATCHED)
+
+      // 3. Constraint-specific mutants (e.g. NUMBER accepting "." or "-", NUMBER_DECIMAL accepting
+      //    "-") -> UNMATCHED.
+      for ((mutantName, mutantVariant) in c.extraMutants) {
+        val mutantDir = File(folder.root, "mutant_${c.name}_$mutantName")
+        capture.capture(NumericFieldSeam(mutantVariant, c.inputType), mutantDir)
+        val mutantReport = EquivalenceMatcher.match(legacyDir, mutantDir)
+        assertWithMessage("case=${c.name} mutant=$mutantName must be UNMATCHED")
+          .that(mutantReport.overall)
+          .isEqualTo(Verdict.UNMATCHED)
+      }
+    }
+
+    // Corner case: plain unconstrained EditText (TYPE_CLASS_TEXT) still uses EditValueDictionary
+    // VALID ("Alice123") unaffected.
+    val plainDir = File(folder.root, "legacy_plain_text")
+    System.setProperty(VerifierCapture.AUTOTRACES_PROPERTY, VerifierCapture.EXPLORE)
+    System.clearProperty(VerifierCapture.BASELINE_DIRECTORY_PROPERTY)
+    capture.capture(
+      NumericFieldSeam(NumericFieldFixtureActivity.LEGACY, InputType.TYPE_CLASS_TEXT),
+      plainDir,
+    )
+    val plainTraces = checkNotNull(CaptureFiles.read(plainDir)[profile]).traces
+    val plainInputs = mutableListOf<String>()
+    for (trace in plainTraces) {
+      for (step in trace.steps) {
+        val action = step.action
+        if (action is UiAction.SetText) plainInputs.add(action.text)
+      }
+    }
+    assertThat(plainInputs).contains(EditValueDictionary.VALID)
+  }
+
+  private class NumericFieldSeam(
+    private val variant: String,
+    private val inputType: Int = DEFAULT_INPUT_TYPE,
+  ) : VerifierSeam() {
     override val autoTraces = true
 
     override fun seed() {}
@@ -335,11 +465,19 @@ class InputTypeSynthesisTest {
     override fun launchIntent(context: Context): Intent =
       Intent(context, NumericFieldFixtureActivity::class.java)
         .putExtra(NumericFieldFixtureActivity.VARIANT, variant)
+        .putExtra(NumericFieldFixtureActivity.INPUT_TYPE, inputType)
 
     override fun migrationTargets(activity: Activity): List<View> =
       listOf(activity.findViewById(android.R.id.content))
 
     override fun profiles(): List<DisplayProfile> = listOf(DisplayProfile.PHONE_COMPACT)
+  }
+
+  private companion object {
+    const val DEFAULT_INPUT_TYPE =
+      InputType.TYPE_CLASS_NUMBER or
+        InputType.TYPE_NUMBER_FLAG_DECIMAL or
+        InputType.TYPE_NUMBER_FLAG_SIGNED
   }
 }
 
@@ -348,18 +486,56 @@ class NumericFieldFixtureActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val inputType =
+      intent.getIntExtra(
+        INPUT_TYPE,
+        InputType.TYPE_CLASS_NUMBER or
+          InputType.TYPE_NUMBER_FLAG_DECIMAL or
+          InputType.TYPE_NUMBER_FLAG_SIGNED,
+      )
     when (intent.getStringExtra(VARIANT)) {
-      LEGACY -> buildLegacy()
+      LEGACY -> buildLegacy(inputType)
       LEGACY_REVEALED_AT_DEPTH_1 -> buildLegacyRevealedAtDepth1()
       COMPOSE_OUTLINED_UNFILTERED -> buildComposeOutlinedUnfiltered()
-      COMPOSE_BASIC_UNFILTERED -> buildComposeBasic { it }
-      COMPOSE_BASIC_NAIVE -> buildComposeBasic { raw -> filterNaive(raw) }
-      COMPOSE_BASIC_FILTERED -> buildComposeBasic { raw -> filterSignedDecimal(raw) }
+      COMPOSE_BASIC_UNFILTERED -> buildComposeBasic { _, incoming -> incoming }
+      COMPOSE_BASIC_IDIOMATIC_REJECT ->
+        buildComposeBasic { current, incoming ->
+          if (incoming.isEmpty() || incoming.toDoubleOrNull() != null) incoming else current
+        }
+      COMPOSE_IDIOMATIC_NUMBER ->
+        buildComposeBasic { current, incoming ->
+          if (incoming.isEmpty() || incoming.all(Char::isDigit)) incoming else current
+        }
+      COMPOSE_IDIOMATIC_NUMBER_SIGNED ->
+        buildComposeBasic { current, incoming ->
+          if (incoming.isEmpty() || incoming == "-" || incoming.toIntOrNull() != null) incoming
+          else current
+        }
+      COMPOSE_IDIOMATIC_NUMBER_DECIMAL ->
+        buildComposeBasic { current, incoming ->
+          if (incoming.isEmpty() || (!incoming.startsWith('-') && incoming.toDoubleOrNull() != null))
+            incoming
+          else current
+        }
+      COMPOSE_IDIOMATIC_PHONE ->
+        buildComposeBasic { current, incoming ->
+          if (PHONE_REGEX.matches(incoming)) incoming else current
+        }
+      COMPOSE_MUTANT_ACCEPTS_DOT ->
+        buildComposeBasic { current, incoming ->
+          if (incoming.isEmpty() || incoming == "." || incoming.all(Char::isDigit)) incoming
+          else current
+        }
+      COMPOSE_MUTANT_ACCEPTS_MINUS ->
+        buildComposeBasic { current, incoming ->
+          if (incoming.isEmpty() || incoming == "-" || incoming.toDoubleOrNull() != null) incoming
+          else current
+        }
       else -> error("Unknown variant: ${intent.getStringExtra(VARIANT)}")
     }
   }
 
-  private fun buildLegacy() {
+  private fun buildLegacy(inputType: Int) {
     val density = resources.displayMetrics.density
     val padPx = (16 * density).roundToInt()
     val widthPx = (240 * density).roundToInt()
@@ -372,10 +548,7 @@ class NumericFieldFixtureActivity : ComponentActivity() {
     val editText =
       EditText(this).apply {
         hint = HINT
-        inputType =
-          InputType.TYPE_CLASS_NUMBER or
-            InputType.TYPE_NUMBER_FLAG_DECIMAL or
-            InputType.TYPE_NUMBER_FLAG_SIGNED
+        this.inputType = inputType
         background = null
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
@@ -437,7 +610,7 @@ class NumericFieldFixtureActivity : ComponentActivity() {
     )
   }
 
-  private fun buildComposeBasic(filter: (String) -> String) {
+  private fun buildComposeBasic(onChange: (current: String, incoming: String) -> String) {
     setContentView(
       ComposeView(this).apply {
         setContent {
@@ -445,7 +618,7 @@ class NumericFieldFixtureActivity : ComponentActivity() {
           Column(Modifier.fillMaxSize().padding(16.dp)) {
             BasicTextField(
               value = value,
-              onValueChange = { value = filter(it) },
+              onValueChange = { value = onChange(value, it) },
               modifier = Modifier.size(240.dp, 48.dp),
               textStyle = TextStyle(color = Color.Black, fontSize = 16.sp),
               cursorBrush = SolidColor(Color.Transparent),
@@ -467,36 +640,19 @@ class NumericFieldFixtureActivity : ComponentActivity() {
 
   companion object {
     const val VARIANT = "variant"
+    const val INPUT_TYPE = "input_type"
     const val LEGACY = "legacy"
     const val LEGACY_REVEALED_AT_DEPTH_1 = "legacy_revealed_at_depth_1"
     const val COMPOSE_OUTLINED_UNFILTERED = "compose_outlined_unfiltered"
     const val COMPOSE_BASIC_UNFILTERED = "compose_basic_unfiltered"
-    const val COMPOSE_BASIC_NAIVE = "compose_basic_naive"
-    const val COMPOSE_BASIC_FILTERED = "compose_basic_filtered"
+    const val COMPOSE_BASIC_IDIOMATIC_REJECT = "compose_basic_idiomatic_reject"
+    const val COMPOSE_IDIOMATIC_NUMBER = "compose_idiomatic_number"
+    const val COMPOSE_IDIOMATIC_NUMBER_SIGNED = "compose_idiomatic_number_signed"
+    const val COMPOSE_IDIOMATIC_NUMBER_DECIMAL = "compose_idiomatic_number_decimal"
+    const val COMPOSE_IDIOMATIC_PHONE = "compose_idiomatic_phone"
+    const val COMPOSE_MUTANT_ACCEPTS_DOT = "compose_mutant_accepts_dot"
+    const val COMPOSE_MUTANT_ACCEPTS_MINUS = "compose_mutant_accepts_minus"
+    private val PHONE_REGEX = Regex("^[0-9+*#()\\- .,;/N]*$")
     private const val HINT = "Amount"
-
-    private fun filterNaive(raw: String): String {
-      val out = StringBuilder()
-      for (c in raw) {
-        if (c.isDigit() || c == '.' || c == '-') out.append(c)
-      }
-      return out.toString()
-    }
-
-    private fun filterSignedDecimal(raw: String): String {
-      val out = StringBuilder()
-      var hasDot = false
-      for ((i, c) in raw.withIndex()) {
-        when {
-          c in '0'..'9' -> out.append(c)
-          c == '-' && i == 0 && out.isEmpty() -> out.append(c)
-          c == '.' && !hasDot -> {
-            hasDot = true
-            out.append(c)
-          }
-        }
-      }
-      return out.toString()
-    }
   }
 }

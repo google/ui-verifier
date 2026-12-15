@@ -115,10 +115,13 @@ identically on a device backend and under Robolectric when simulated
         keeping existing Robolectric captures byte-identical; Robolectric tests
         that attach simulated `WindowInsets` opt in with
         `CaptureExtras(imeVisibility = true)`.
-4.  **Verdict (`TraceDiff.IME_VISIBLE`):** when both legacy and migrated steps
-    record a non-null `imeVisible` and they differ (for example `true -> false`
-    when legacy keeps the keyboard open and migrated dismisses it), `TraceDiff`
-    emits a deciding `Category.BEHAVIOR` `UNMATCHED` check (`ime visible`).
+4.  **Diagnostic (`TraceDiff.IME_VISIBLE`):** when both legacy and migrated
+    steps record a non-null `imeVisible` and they differ (for example `true ->
+    false` when legacy keeps the keyboard open and migrated dismisses it),
+    `TraceDiff` emits a report-only check (`ime visible`) in
+    `StepDiffReport.reportOnlyChecks`, surfacing the signal in the report
+    without causing flaky cross-process IME animation or View/Compose `SetText`
+    focus-asymmetry false alarms.
 
 ## Environment toggles and crash verification
 

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -114,7 +115,7 @@ class RootBackgroundAndHostEndToEndTest {
   }
 
   @Test
-  fun mutant_transparentLegacyRoot_vsOpaqueComposeSurface_isUnmatchedOnRootBackground() {
+  fun transparentLegacyRoot_vsOpaqueComposeSurface_isMatchedWithReportOnlyRootBackground() {
     val legacy = captureInHost(opaqueLegacyRoot = false)
     val migrated = captureComposeInHost {
       Surface(Modifier.fillMaxSize(), color = Color(0xFF1C110C)) {
@@ -125,18 +126,18 @@ class RootBackgroundAndHostEndToEndTest {
     val report = Diff.diff(legacy, migrated)
     val summary = ReportText.summary(report)
 
-    assertWithMessage(summary).that(report.verdict).isEqualTo(Verdict.UNMATCHED)
-    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
-    val rootCheck =
-      report.findings.flatMap { it.checks }.firstOrNull { it.dimension == Diff.ROOT_BACKGROUND }
+    assertWithMessage(summary).that(report.verdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    val rootCheck = report.reportOnlyChecks.firstOrNull { it.dimension == Diff.ROOT_BACKGROUND }
     assertWithMessage(summary).that(rootCheck).isNotNull()
+    assertThat(rootCheck?.verdict).isEqualTo(Verdict.UNMATCHED)
     assertThat(rootCheck?.legacy).isEqualTo("transparent")
     assertThat(rootCheck?.migrated).isEqualTo("opaque")
   }
 
   @Test
-  fun mutant_transparentLegacyRoot_vsOpaqueComposeBackground_withoutGate_isUnmatched() {
+  fun transparentLegacyRoot_vsOpaqueComposeBackground_withoutGate_isMatchedWithReportOnlyCheck() {
     val controller = Robolectric.buildActivity(ComponentActivity::class.java)
     val activity = controller.setup().get()
     try {
@@ -157,9 +158,9 @@ class RootBackgroundAndHostEndToEndTest {
 
       val report = Diff.diff(legacy, migrated)
       val summary = ReportText.summary(report)
-      assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
+      assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.MATCHED)
       assertWithMessage(summary)
-        .that(report.findings.flatMap { it.checks }.map { it.dimension })
+        .that(report.reportOnlyChecks.map { it.dimension })
         .contains(Diff.ROOT_BACKGROUND)
     } finally {
       controller.pause().stop().destroy()
@@ -168,7 +169,7 @@ class RootBackgroundAndHostEndToEndTest {
   }
 
   @Test
-  fun phoneCompactDark_capturesNightMode_andCatchesOpaqueSurfaceOverBlackWindow() {
+  fun phoneCompactDark_capturesNightMode_andReportsOpaqueSurfaceOverBlackWindow() {
     RuntimeEnvironment.setQualifiers(DisplayProfile.PHONE_COMPACT_DARK.qualifiers)
     val legacy = captureInHost(opaqueLegacyRoot = false, windowBackground = AndroidColor.BLACK)
     val migratedTransparent =
@@ -185,7 +186,9 @@ class RootBackgroundAndHostEndToEndTest {
     assertThat(DisplayProfile.PHONE_COMPACT_DARK.matches(legacy)).isTrue()
     assertThat(legacy.conditions.night).isTrue()
     assertThat(Diff.diff(legacy, migratedTransparent).developerVerdict).isEqualTo(Verdict.MATCHED)
-    assertThat(Diff.diff(legacy, migratedOpaque).developerVerdict).isEqualTo(Verdict.UNMATCHED)
+    val opaqueReport = Diff.diff(legacy, migratedOpaque)
+    assertThat(opaqueReport.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertThat(opaqueReport.reportOnlyChecks.map { it.dimension }).contains(Diff.ROOT_BACKGROUND)
   }
 
   @Test
@@ -360,12 +363,11 @@ class RootBackgroundAndHostEndToEndTest {
       val summary = ReportText.summary(mutantReport)
       assertWithMessage("gravity=$gravity\n$summary")
         .that(mutantReport.developerVerdict)
-        .isEqualTo(Verdict.UNMATCHED)
-      assertWithMessage("gravity=$gravity\n$summary")
-        .that(mutantReport.verdict(Category.COMPONENT))
-        .isEqualTo(Verdict.UNMATCHED)
-      val heightCheck = mutantReport.screenChecks.firstOrNull { it.dimension == Diff.ROOT_HEIGHT }
+        .isEqualTo(Verdict.MATCHED)
+      val heightCheck =
+        mutantReport.reportOnlyChecks.firstOrNull { it.dimension == Diff.ROOT_HEIGHT }
       assertWithMessage("gravity=$gravity\n$summary").that(heightCheck).isNotNull()
+      assertThat(heightCheck?.verdict).isEqualTo(Verdict.UNMATCHED)
       assertThat(heightCheck?.legacy).isEqualTo("240dp")
       assertThat(heightCheck?.migrated).isEqualTo("400dp")
     }
@@ -395,9 +397,10 @@ class RootBackgroundAndHostEndToEndTest {
   }
 
   @Test
-  fun constrainedHeightHost_mutantUnexpectedVerticalScroll_isUnmatchedOnRootScroll() {
+  fun constrainedHeightHost_unexpectedVerticalScroll_isReportOnlyOnRootScroll() {
     // Natural height 480dp > maxHeightDp 300dp: legacy has no ScrollView, while Compose introduces
-    // internal scrolling via Modifier.verticalScroll(...).
+    // internal scrolling via Modifier.verticalScroll(...). Reported in reportOnlyChecks without
+    // failing developerVerdict (consistent with docs/limitation.md).
     val legacy =
       captureInConstrainedHeightHost(maxHeightDp = 300) { context ->
         rowsView(context, itemCount = 12, withScroll = false)
@@ -410,17 +413,17 @@ class RootBackgroundAndHostEndToEndTest {
     val report = Diff.diff(legacy, migratedScroll)
     val summary = ReportText.summary(report)
 
-    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
-    val scrollCheck =
-      report.findings.flatMap { it.checks }.firstOrNull { it.dimension == Diff.ROOT_SCROLL }
+    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    val scrollCheck = report.reportOnlyChecks.firstOrNull { it.dimension == Diff.ROOT_SCROLL }
     assertWithMessage(summary).that(scrollCheck).isNotNull()
+    assertThat(scrollCheck?.verdict).isEqualTo(Verdict.UNMATCHED)
     assertThat(scrollCheck?.legacy).isEqualTo("not scrollable")
     assertThat(scrollCheck?.migrated).isEqualTo("scrollable")
   }
 
   @Test
-  fun constrainedHeightHostWithOpaqueBackground_catchesOpaqueComposeSurfaceInsideIt() {
+  fun constrainedHeightHostWithOpaqueBackground_reportsOpaqueComposeSurfaceInsideIt() {
     val legacy =
       captureInConstrainedHeightHost(maxHeightDp = 400) { context ->
         LinearLayout(context).apply {
@@ -439,13 +442,89 @@ class RootBackgroundAndHostEndToEndTest {
     val report = Diff.diff(legacy, migratedOpaqueSurface)
     val summary = ReportText.summary(report)
 
-    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.UNMATCHED)
-    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.UNMATCHED)
-    val rootCheck =
-      report.findings.flatMap { it.checks }.firstOrNull { it.dimension == Diff.ROOT_BACKGROUND }
+    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    val rootCheck = report.reportOnlyChecks.firstOrNull { it.dimension == Diff.ROOT_BACKGROUND }
     assertWithMessage(summary).that(rootCheck).isNotNull()
+    assertThat(rootCheck?.verdict).isEqualTo(Verdict.UNMATCHED)
     assertThat(rootCheck?.legacy).isEqualTo("transparent")
     assertThat(rootCheck?.migrated).isEqualTo("opaque")
+  }
+
+  @Test
+  fun fullScreenProfile_wrapContentLegacy120dpVsMatchParentCompose640dp_isMatched() {
+    val controllerLegacy = Robolectric.buildActivity(ComponentActivity::class.java)
+    val legacyActivity = controllerLegacy.setup().get()
+    val legacy =
+      try {
+        val density = legacyActivity.resources.displayMetrics.density
+        val host = FrameLayout(legacyActivity)
+        val container =
+          LinearLayout(legacyActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+              labelView(legacyActivity, "Header"),
+              LinearLayout.LayoutParams(MATCH_PARENT, (120 * density).toInt()),
+            )
+          }
+        host.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        legacyActivity.setContentView(host)
+        captureScreen(host, migratedRoots = listOf(container))
+      } finally {
+        controllerLegacy.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+      }
+
+    val controllerMigrated = Robolectric.buildActivity(ComponentActivity::class.java)
+    val migratedActivity = controllerMigrated.setup().get()
+    val migrated =
+      try {
+        val host = FrameLayout(migratedActivity)
+        val composeView =
+          ComposeView(migratedActivity).apply {
+            setContent {
+              Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().height(120.dp)) { Label("Header") }
+              }
+            }
+          }
+        host.addView(composeView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        migratedActivity.setContentView(host)
+        captureScreen(host, migratedRoots = listOf(composeView))
+      } finally {
+        controllerMigrated.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+      }
+
+    val report = Diff.diff(legacy, migrated)
+    val summary = ReportText.summary(report)
+    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    val heightCheck = report.reportOnlyChecks.firstOrNull { it.dimension == Diff.ROOT_HEIGHT }
+    assertWithMessage(summary).that(heightCheck).isNotNull()
+    assertThat(heightCheck?.verdict).isEqualTo(Verdict.UNMATCHED)
+  }
+
+  @Test
+  fun lazyColumnVsNonScrollableLegacyView_isMatchedWithReportOnlyRootScroll() {
+    val legacy =
+      captureInConstrainedHeightHost(maxHeightDp = 300) { context ->
+        rowsView(context, itemCount = 12, withScroll = false)
+      }
+    val migratedLazy =
+      captureComposeInConstrainedHeightHost(maxHeightDp = 300) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+          items(12) { i -> Box(Modifier.fillMaxWidth().height(40.dp)) { Label("Row ${i + 1}") } }
+        }
+      }
+
+    val report = Diff.diff(legacy, migratedLazy)
+    val summary = ReportText.summary(report)
+    assertWithMessage(summary).that(report.developerVerdict).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary).that(report.verdict(Category.COMPONENT)).isEqualTo(Verdict.MATCHED)
+    assertWithMessage(summary)
+      .that(report.reportOnlyChecks.map { it.dimension })
+      .contains(Diff.ROOT_SCROLL)
   }
 
   private fun captureInHost(

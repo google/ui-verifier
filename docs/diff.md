@@ -846,26 +846,29 @@ images are paired with images:
     rather than a missing and an unexpected image.
 2.  The images still unpaired are missing or unexpected, or
     unverified next to an unobserved node, as before.
-3.  In a migration, the drawables still unpaired are checked for an unexpected
-    opaque root fill (`Diff.ROOT_BACKGROUND`, `Category.COMPONENT`): when a
-    legacy root (each migrated root in `GateFacts.roots`, checking strict
-    descendants of each host container so neither ancestor window backgrounds
-    such as `DecorView` nor the host container's own background masks an opaque
-    fill added inside it, or the primary capture root when no gate facts are
-    present; secondary popup/tooltip windows in `GateFacts.windows` are
-    excluded because View framework popups such as `TooltipPopup` use inset
-    frames while Compose popups such as `PlainTooltip` wrap tightly around an
-    opaque `Surface`) has no opaque drawable covering it, and the migrated
-    root's subtree has an unpaired opaque drawable (opaque interior in
-    `ImageFingerprint.isOpaqueInterior()`, node opacity at least 0.95) covering
-    at least 95% of the root's area, the diff emits an `UNMATCHED` `root
-    background` finding (`transparent -> opaque`). This catches Compose
-    migrations that wrap a transparent legacy fragment root in an opaque
-    `Surface(color = ...)` or `Modifier.background(...)`, which overrides host
-    `BottomSheetDialogFragment` or custom theme window backgrounds. The
-    remaining unpaired drawables are listed in `DiffReport.unpairedDrawables`
-    (and `probedUnpairedDrawables` for state B) for debugging and do not change
-    the verdict or the counts.
+3.  In a migration, the drawables still unpaired are checked for an opaque
+    root fill (`Diff.ROOT_BACKGROUND`, report-only in
+    `DiffReport.reportOnlyChecks`): when a legacy root (each migrated root in
+    `GateFacts.roots`, checking strict descendants of each host container so
+    neither ancestor window backgrounds such as `DecorView` nor the host
+    container's own background masks an opaque fill added inside it, or the
+    primary capture root when no gate facts are present; secondary
+    popup/tooltip windows in `GateFacts.windows` are excluded) has no opaque
+    drawable covering it, and the migrated root's subtree has an unpaired
+    opaque drawable (opaque interior in `ImageFingerprint.isOpaqueInterior()`,
+    node opacity at least 0.95) covering at least 95% of the root's area, the
+    diff emits a report-only `root background` diagnostic (`transparent ->
+    opaque`). Because idiomatic Compose `Scaffold`/`Surface(fillMaxSize)`
+    migrations paint an opaque background over a legacy XML root that omitted
+    `android:background` (and overview.md R5 excludes backgrounds from deciding
+    verdicts), `ROOT_BACKGROUND` never fails `developerVerdict` or
+    `MigrationGate`. Similarly, `Diff.ROOT_HEIGHT` and `Diff.ROOT_SCROLL` are
+    emitted as report-only diagnostics in `DiffReport.reportOnlyChecks` so
+    `wrap_content` vs `MATCH_PARENT` root sizing and `LazyColumn` / 1 px
+    overflow scroll affordances do not cause false alarms. All remaining
+    unpaired drawables are listed in `DiffReport.unpairedDrawables` (and
+    `probedUnpairedDrawables` for state B) for debugging and do not change the
+    verdict or the counts.
 4.  In a Compose-to-Compose comparison (see
     [Compose-to-Compose comparisons](#compose-to-compose-comparisons)), the
     drawables still left over are paired and compared by `ImageDiff` with their

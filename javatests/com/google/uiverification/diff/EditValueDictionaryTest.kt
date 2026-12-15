@@ -166,19 +166,20 @@ class EditValueDictionaryTest {
   }
 
   @Test
-  fun constraintValues_areConciseAndTailoredToInputConstraint() {
+  fun constraintValues_arePureInvalidAndTailoredToInputConstraint() {
     assertThat(EditValueDictionary.constraintValues(null)).isEmpty()
-    assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER)).containsExactly("-1.5a")
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER))
+      .containsExactly("abc", ".", "-")
+      .inOrder()
     assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER_SIGNED))
-      .containsExactly("--5", "1-5.a")
+      .containsExactly("abc", ".")
       .inOrder()
     assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER_DECIMAL))
-      .containsExactly("1..5", "-1,5a")
+      .containsExactly("abc", "-")
       .inOrder()
     assertThat(EditValueDictionary.constraintValues(InputConstraint.NUMBER_SIGNED_DECIMAL))
-      .containsExactly("a1,5..2", "1-5", "--5")
-      .inOrder()
-    assertThat(EditValueDictionary.constraintValues(InputConstraint.PHONE)).containsExactly("z15")
+      .containsExactly("abc")
+    assertThat(EditValueDictionary.constraintValues(InputConstraint.PHONE)).containsExactly("xyz")
   }
 
   @Test

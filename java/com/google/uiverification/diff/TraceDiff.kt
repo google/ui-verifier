@@ -372,8 +372,10 @@ object TraceDiff {
   const val APP_EXCEPTION = "app exception"
 
   /**
-   * Step check for whether the soft keyboard (`WindowInsets.Type.ime()`) remained visible after an
-   * action on an editable field settled.
+   * Report-only step check for whether the soft keyboard (`WindowInsets.Type.ime()`) remained
+   * visible after an action on an editable field settled. Reported in
+   * [StepDiffReport.reportOnlyChecks] so cross-process IME animation timing or View/Compose
+   * `SetText` focus asymmetry never causes flaky false alarms.
    */
   const val IME_VISIBLE = "ime visible"
 
@@ -906,7 +908,6 @@ object TraceDiff {
     checks.addAll(
       compareFacts(legacyStep.stateProbes, migratedStep.stateProbes, varying, index, probe = true)
     )
-    compareImeVisible(legacyStep, migratedStep)?.let { checks.add(it) }
 
     val lHeld = legacyStep.held
     val mHeld = migratedStep.held
@@ -952,6 +953,7 @@ object TraceDiff {
           listOfNotNull(
             compareConnections(legacyStep.sideEffects, migratedStep.sideEffects),
             compareAnchors(legacyStep, migratedStep),
+            compareImeVisible(legacyStep, migratedStep),
             reportOnlyHeldNotes,
           ),
       )
@@ -981,6 +983,7 @@ object TraceDiff {
         listOfNotNull(
           compareConnections(legacyStep.sideEffects, migratedStep.sideEffects),
           compareAnchors(legacyStep, migratedStep),
+          compareImeVisible(legacyStep, migratedStep),
           reportOnlyHeldNotes,
         ),
     )
@@ -1016,10 +1019,10 @@ object TraceDiff {
   }
 
   /**
-   * Compares [StepCapture.imeVisible] when both sides observed it: [Verdict.MATCHED] when equal,
-   * and [Verdict.UNMATCHED] in [Category.BEHAVIOR] when they differ (for example legacy kept the
-   * soft keyboard open while migrated dismissed it). Returns `null` when either side did not
-   * observe IME visibility.
+   * Compares [StepCapture.imeVisible] as a report-only check when both sides observed it:
+   * [Verdict.MATCHED] when equal, and [Verdict.UNMATCHED] in [Category.BEHAVIOR] when they differ
+   * (for example legacy kept the soft keyboard open while migrated dismissed it). Returns `null`
+   * when either side did not observe IME visibility.
    */
   private fun compareImeVisible(legacy: StepCapture, migrated: StepCapture): Check? {
     val l = legacy.imeVisible ?: return null

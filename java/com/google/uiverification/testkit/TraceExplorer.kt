@@ -315,7 +315,9 @@ object TraceExplorer {
       if (screen.genericFillState(n) != "empty") continue
       if (screen.fieldKey(n) == field) continue
       val t = screen.nameFor(n, ActionKind.SET_TEXT_VALID) ?: continue
-      var value = EditValueDictionary.VALID
+      var value =
+        if (n.aff?.inputConstraint != null) EditValueDictionary.DIGITS
+        else EditValueDictionary.VALID
       for ((target, v) in validValues) {
         if (screen.resolve(target)?.id == n.id) {
           value = v
@@ -799,16 +801,29 @@ object TraceExplorer {
         val sc = screens[sh] ?: continue
         val currentPath = states[sh]?.path.orEmpty()
         val valuesFor = { field: String ->
+          val constraint = sc.inputConstraintOf(field)
           if (dictionaryFields.add(field)) {
             firstState[field] = sh
-            val constraintVals = EditValueDictionary.constraintValues(sc.inputConstraintOf(field))
-            val added = constraintVals.filter { it !in dictionaryValues }
-            if (added.isNotEmpty()) {
-              fieldConstraints[field] = added.toSet()
-              dictionaryValues + added
+            if (constraint != null) {
+              // Pure-invalid constraint probes are only sent when the field is empty: on a
+              // non-empty field, View editableText.replace() clears existing text to "" whereas
+              // idiomatic Compose reject-on-invalid guards preserve the previous non-empty value.
+              val constraintVals =
+                if (sc.isFieldEmpty(field)) EditValueDictionary.constraintValues(constraint)
+                else emptyList()
+              if (constraintVals.isNotEmpty()) {
+                fieldConstraints[field] = constraintVals.toSet()
+              }
+              (listOf(EditValueDictionary.EMPTY, EditValueDictionary.DIGITS) +
+                  constraintVals +
+                  seamEditValues)
+                .distinct()
             } else {
               dictionaryValues
             }
+          } else if (constraint != null) {
+            (listOf(EditValueDictionary.EMPTY, EditValueDictionary.DIGITS) + seamEditValues)
+              .distinct()
           } else {
             laterValues
           }

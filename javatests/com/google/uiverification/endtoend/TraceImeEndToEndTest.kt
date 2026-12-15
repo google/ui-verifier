@@ -241,11 +241,12 @@ class TraceImeEndToEndTest {
   /**
    * Clicking an editable field observes `WindowInsets.Type.ime()` visibility after settling on API
    * 30+: when both legacy `EditText` and migrated `OutlinedTextField` keep the IME open,
-   * [TraceDiff.IME_VISIBLE] is `MATCHED`; when the migrated screen dismisses the IME, it is a
-   * deciding [Category.BEHAVIOR] `UNMATCHED` failure.
+   * [TraceDiff.IME_VISIBLE] is `MATCHED` in `reportOnlyChecks`; when the migrated screen dismisses
+   * the IME, it is reported as `UNMATCHED` in `reportOnlyChecks` without failing
+   * `developerVerdict`.
    */
   @Test
-  fun clickOnEditableField_recordsImeVisibility_andCatchesMigratedImeDismissal() {
+  fun clickOnEditableField_recordsImeVisibility_asReportOnlyCheck() {
     val actions = listOf(UiAction.Click(UiTarget(editable = true)))
 
     val imeExtras = CaptureExtras(imeVisibility = true)
@@ -271,7 +272,8 @@ class TraceImeEndToEndTest {
     assertWithMessage(matchedSummary)
       .that(matched.verdict(Category.BEHAVIOR))
       .isEqualTo(Verdict.MATCHED)
-    val matchedIme = matched.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+    val matchedIme =
+      matched.steps.single().reportOnlyChecks.single { it.dimension == TraceDiff.IME_VISIBLE }
     assertWithMessage(matchedSummary).that(matchedIme.verdict).isEqualTo(Verdict.MATCHED)
     assertWithMessage(matchedSummary).that(matchedIme.legacy).isEqualTo("true")
     assertWithMessage(matchedSummary).that(matchedIme.migrated).isEqualTo("true")
@@ -280,12 +282,15 @@ class TraceImeEndToEndTest {
     assertWithMessage(dismissedSummary).that(dismissed.stop).isNull()
     assertWithMessage(dismissedSummary)
       .that(dismissed.verdict(Category.BEHAVIOR))
-      .isEqualTo(Verdict.UNMATCHED)
+      .isEqualTo(Verdict.MATCHED)
     assertWithMessage(dismissedSummary)
       .that(dismissed.developerVerdict)
-      .isEqualTo(Verdict.UNMATCHED)
+      .isEqualTo(Verdict.MATCHED)
+    assertWithMessage(dismissedSummary)
+      .that(dismissed.steps.single().checks.none { it.dimension == TraceDiff.IME_VISIBLE })
+      .isTrue()
     val dismissedIme =
-      dismissed.steps.single().checks.single { it.dimension == TraceDiff.IME_VISIBLE }
+      dismissed.steps.single().reportOnlyChecks.single { it.dimension == TraceDiff.IME_VISIBLE }
     assertWithMessage(dismissedSummary).that(dismissedIme.verdict).isEqualTo(Verdict.UNMATCHED)
     assertWithMessage(dismissedSummary).that(dismissedIme.category).isEqualTo(Category.BEHAVIOR)
     assertWithMessage(dismissedSummary).that(dismissedIme.legacy).isEqualTo("true")
@@ -323,6 +328,9 @@ class TraceImeEndToEndTest {
     // omitted so Robolectric's synthetic false insets do not emit misleading MATCHED checks.
     assertWithMessage(matchedSummary)
       .that(matched.steps.single().checks.none { it.dimension == TraceDiff.IME_VISIBLE })
+      .isTrue()
+    assertWithMessage(matchedSummary)
+      .that(matched.steps.single().reportOnlyChecks.none { it.dimension == TraceDiff.IME_VISIBLE })
       .isTrue()
     val matchedSettled = checkNotNull(matched.steps.single().settledReport)
     val matchedFocused =
