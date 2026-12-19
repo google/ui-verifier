@@ -37,7 +37,7 @@ import java.io.Serializable
  * Supplies OS boundary observations for one trace step without tying the capture package to a
  * specific test shadow library.
  */
-interface SideEffectSource {
+interface SideEffectSource : AutoCloseable {
   /** Returns and drains the `Intent`s started since the previous step. */
   fun drainStartedIntents(): List<Intent> = emptyList()
 
@@ -85,6 +85,12 @@ interface SideEffectSource {
    * previous step, in any order and possibly repeated.
    */
   fun drainConnections(): List<String> = emptyList()
+
+  /**
+   * Releases any listeners or resources registered by this source when a scenario ends; nothing by
+   * default.
+   */
+  override fun close() {}
 }
 
 /**

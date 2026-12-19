@@ -345,7 +345,7 @@ abstract class VerifierSeam {
 }
 
 /** The side effects of [activity] as Robolectric's shadows record them. */
-internal class ShadowSideEffects(private val activity: Activity) : SideEffectSource, AutoCloseable {
+internal class ShadowSideEffects(private val activity: Activity) : SideEffectSource {
   private val shadowActivity = shadowOf(activity)
   private val clipboardDrain = SideEffectCollector.ClipboardDrain(activity)
 

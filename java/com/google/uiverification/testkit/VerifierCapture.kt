@@ -1510,20 +1510,21 @@ class VerifierCapture(private val rule: ComposeTestRule) {
     val activity = checkNotNull(opened) { "The seam's activity did not open" }
     openScenarios++
     if (real != null) countRealDraws(activity.window.decorView, real)
-    try {
-      seam.onLaunched(activity)
-    } catch (e: Throwable) {
-      closeScenario(launched, activity, real)
-      throw e
-    }
-    val sideEffects = seam.sideEffects(activity)
+    val sideEffects =
+      try {
+        seam.onLaunched(activity)
+        seam.sideEffects(activity)
+      } catch (e: Throwable) {
+        closeScenario(launched, activity, real)
+        throw e
+      }
     return TraceScenario(
       root = activity.window.decorView,
       sideEffectSource = sideEffects,
       stateProbe = seam::stateProbe,
       close = {
         try {
-          (sideEffects as? AutoCloseable)?.close()
+          sideEffects.close()
         } finally {
           closeScenario(launched, activity, real, checkRealDraws = true)
         }

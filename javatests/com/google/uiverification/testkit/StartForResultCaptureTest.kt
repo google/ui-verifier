@@ -17,6 +17,8 @@
 package com.google.uiverification.testkit
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -76,6 +78,19 @@ class StartForResultCaptureTest {
       .isEqualTo(
         "Intent(component=$joinComponent, extras={stamp=int:0})" + SideEffectCollector.FOR_RESULT
       )
+  }
+
+  @Test
+  fun aDelegatingSideEffectSourceClosesTheUnderlyingClipboardListener() {
+    val seam = StartForResultSeam(forResult = true, stampIntents = true)
+    val unused = VerifierCapture(rule).capture(seam, folder.newFolder("capture_${captured++}"))
+
+    assertThat(seam.createdShadows).isNotEmpty()
+    val clipboard = rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("probe", "after-close"))
+    for (shadow in seam.createdShadows) {
+      assertThat(shadow.drainClipboard()).isEmpty()
+    }
   }
 
   @Test
@@ -178,8 +193,11 @@ class StartForResultSeam(
   override fun traces(): List<UiTrace> =
     listOf(UiTrace("join", listOf(UiAction.Click(UiTarget(text = "Join")))))
 
+  val createdShadows = ArrayList<SideEffectSource>()
+
   override fun sideEffects(activity: Activity): SideEffectSource {
     val shadow = super.sideEffects(activity)
+    createdShadows.add(shadow)
     if (!stampIntents) return shadow
     return object : SideEffectSource by shadow {
       override fun drainStartedIntents(): List<Intent> {

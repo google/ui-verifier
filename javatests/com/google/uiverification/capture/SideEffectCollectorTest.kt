@@ -470,6 +470,43 @@ class SideEffectCollectorTest {
     }
   }
 
+  /**
+   * Case 7c: Kotlin interface delegation (`object : SideEffectSource by delegate`) forwards [close]
+   * so an underlying [SideEffectCollector.ClipboardDrain] unregisters its clipboard listener.
+   */
+  @Test
+  fun delegatingSideEffectSource_closesUnderlyingClipboardDrain() {
+    val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val drain = SideEffectCollector.ClipboardDrain(activity)
+    var closed = false
+    val underlying =
+      object : SideEffectSource {
+        override fun drainClipboard(): List<String> = drain.drain()
+
+        override val context: Context
+          get() = activity
+
+        override fun close() {
+          closed = true
+          drain.close()
+        }
+      }
+    val wrapped: SideEffectSource = object : SideEffectSource by underlying {}
+    try {
+      clipboard.setPrimaryClip(ClipData.newPlainText("Step 1", "before-close"))
+      assertThat(wrapped.drainClipboard()).containsExactly("before-close")
+
+      wrapped.close()
+
+      assertThat(closed).isTrue()
+      clipboard.setPrimaryClip(ClipData.newPlainText("Step 2", "after-close"))
+      assertThat(wrapped.drainClipboard()).isEmpty()
+    } finally {
+      drain.close()
+    }
+  }
+
   /** Case 8: every field that the app puts into an intent is recorded. */
   @Test
   fun intentRecord_recordsFlagsPackageComponentSelectorAndClipDataUris() {
